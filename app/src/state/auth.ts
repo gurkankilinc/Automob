@@ -1,4 +1,4 @@
-import { api, type ApiUserRole } from "../api/client";
+import { api, ApiHttpError, type ApiUserRole } from "../api/client";
 
 export interface AuthUser {
   email: string;
@@ -20,8 +20,10 @@ export const auth = {
       const me = await api.me();
       this.user = me;
       return true;
-    } catch {
-      localStorage.removeItem(STORAGE_KEY);
+    } catch (e) {
+      if (e instanceof ApiHttpError && (e.status === 401 || e.status === 403)) {
+        localStorage.removeItem(STORAGE_KEY);
+      }
       api.setToken(null);
       return false;
     }

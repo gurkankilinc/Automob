@@ -51,16 +51,30 @@ function combineStatus(remainingKm: number | null, remainingDays: number | null)
   return candidates.reduce((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a));
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function localDateIso(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
 function addMonths(iso: string, months: number): string {
-  const d = new Date(iso + "T00:00:00");
-  d.setMonth(d.getMonth() + months);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = iso.split("-").map(Number);
+  const totalMonths = y * 12 + (m - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12; // 0-indexed
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const targetDay = Math.min(d, lastDayOfTargetMonth);
+  return `${targetYear}-${pad2(targetMonth + 1)}-${pad2(targetDay)}`;
 }
 
 function daysBetween(fromIso: string, toIso: string): number {
   const MS_PER_DAY = 86_400_000;
-  const from = new Date(fromIso + "T00:00:00").getTime();
-  const to = new Date(toIso + "T00:00:00").getTime();
+  const [fy, fm, fd] = fromIso.split("-").map(Number);
+  const [ty, tm, td] = toIso.split("-").map(Number);
+  const from = Date.UTC(fy, fm - 1, fd);
+  const to = Date.UTC(ty, tm - 1, td);
   return Math.round((to - from) / MS_PER_DAY);
 }
 
@@ -72,12 +86,13 @@ function daysBetween(fromIso: string, toIso: string): number {
 export function computeReminders(
   history: readonly HistoryRecord[],
   currentKm: number,
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = localDateIso(new Date()),
 ): Reminder[] {
   return MAINTENANCE_RULES.map((rule) => {
+    const kw = rule.matchKeyword.toLocaleLowerCase("tr-TR");
     let match: { rec: HistoryRecord } | null = null;
     for (const rec of history) {
-      if (rec.items.some((it) => it.title.toLowerCase().includes(rule.matchKeyword.toLowerCase()))) {
+      if (rec.items.some((it) => it.title.toLocaleLowerCase("tr-TR").includes(kw))) {
         match = { rec };
         break; // history yeniden eskiye sıralı — ilk eşleşme en yenisi
       }

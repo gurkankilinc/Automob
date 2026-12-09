@@ -61,6 +61,14 @@ export interface ApiRecord {
   items: ApiRecordItem[];
 }
 
+export interface ApiSuggestion {
+  id: number;
+  region: string;
+  title: string;
+  price: number;
+  note: string | null;
+}
+
 export type ApiReminderStatus = "guncel" | "yaklasiyor" | "gecikti" | "bilinmiyor";
 
 export interface ApiReminder {
@@ -151,8 +159,30 @@ export const api = {
 
   getService: () => j<ApiService>("/service"),
   getCatalog: () => j<ApiCatalog>("/catalog"),
+  getMyVehicles: () => j<ApiVehicle[]>("/my/vehicles"),
   getVehicle: (plate: string) => j<ApiVehicle>(`/vehicles/${encodeURIComponent(plate)}`),
   getRecords: (plate: string) => j<ApiRecord[]>(`/vehicles/${encodeURIComponent(plate)}/records`),
+  getSuggestions: (plate: string) => j<ApiSuggestion[]>(`/vehicles/${encodeURIComponent(plate)}/suggestions`),
+  createSuggestion: (
+    plate: string,
+    body: { region: string; title: string; price: number; note?: string | null },
+  ) =>
+    j<ApiSuggestion>(`/vehicles/${encodeURIComponent(plate)}/suggestions`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  async deleteSuggestion(plate: string, id: number): Promise<void> {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${BASE}/vehicles/${encodeURIComponent(plate)}/suggestions/${id}`, {
+      method: "DELETE",
+      headers,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: string } | null;
+      throw new ApiHttpError(res.status, body?.error ?? `API ${res.status} @ DELETE suggestion`);
+    }
+  },
   getReminders: (plate: string) => j<ApiReminder[]>(`/vehicles/${encodeURIComponent(plate)}/reminders`),
 
   /** Müşteri arama listesi (yalnızca işletme rolü) — q boşsa tüm müşteriler döner. */

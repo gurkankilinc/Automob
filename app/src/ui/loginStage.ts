@@ -80,6 +80,8 @@ let angle = 0;
 let lastTs = 0;
 /** Animasyon döngüsü aktif mi */
 let rafId = 0;
+/** Slogan değiştirme zamanlayıcısı */
+let taglineTimer: number | undefined;
 
 function spinFrame(ts: number): void {
   const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.1) : 0;
@@ -129,15 +131,26 @@ export function setAuthBusy(on: boolean): void {
   setSpin(on ? RPM_BUSY : RPM_IDLE);
 }
 
+export function stopLoginStage(): void {
+  stopSpinLoop();
+  if (taglineTimer !== undefined) {
+    window.clearInterval(taglineTimer);
+    taglineTimer = undefined;
+  }
+}
+
 /** Giriş başarılı: tekerlek kalkışa geçer, kabuk büyüyerek kaybolur. */
 export function playLaunch(): Promise<void> {
   const screen = document.getElementById("login-screen");
-  if (!screen || reduced()) return Promise.resolve();
+  if (!screen || reduced()) {
+    stopLoginStage();
+    return Promise.resolve();
+  }
   setSpin(RPM_LAUNCH);
   screen.classList.add("launching");
   return new Promise((resolve) => {
     window.setTimeout(() => {
-      stopSpinLoop();
+      stopLoginStage();
       screen.classList.remove("launching");
       resolve();
     }, 500);
@@ -167,7 +180,8 @@ function initTaglines(): void {
   if (reduced()) return;
 
   let i = 0;
-  window.setInterval(() => {
+  if (taglineTimer !== undefined) window.clearInterval(taglineTimer);
+  taglineTimer = window.setInterval(() => {
     i = (i + 1) % TAGLINES.length;
     el.textContent = TAGLINES[i];
     el.classList.remove("swap");

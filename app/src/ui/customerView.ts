@@ -4,6 +4,7 @@ import { REGION_LABELS } from "../data/catalog";
 import { renderThumbs } from "./photos";
 import { renderReminderList } from "./reminderList";
 import { chipText } from "./reminderFormat";
+import { escapeHtml } from "./escapeHtml";
 
 /** Müşteri görünümü: sağlık halkası + bakım takvimi + tıklanabilir zaman çizelgesi (tasarım §04). */
 export function initCustomerView(opts: {
@@ -15,7 +16,19 @@ export function initCustomerView(opts: {
   const timelineEl = document.getElementById("timeline")!;
 
   function render(): void {
-    const pending = store.cart.filter((i) => i.kind === "oneri").length;
+    const cartSuggestions = store.cart.filter((i) => i.kind === "oneri");
+    const suggestions: {
+      region: RegionId; title: string; price: number; note?: string; photos?: string[];
+    }[] = store.suggestions.map((s) => ({
+      region: s.region, title: s.title, price: s.price, note: s.note,
+    }));
+    for (const c of cartSuggestions) {
+      if (!suggestions.some((s) => s.region === c.region && s.title === c.title)) {
+        suggestions.push({ region: c.region, title: c.title, price: c.price, note: c.note, photos: c.photos });
+      }
+    }
+
+    const pending = suggestions.length;
     const overdue = store.reminders.filter((r) => r.status === "gecikti").length;
     const dueSoon = store.reminders.filter((r) => r.status === "yaklasiyor").length;
     const score = Math.max(0, 10 - overdue * 2 - dueSoon - pending);
@@ -35,7 +48,7 @@ export function initCustomerView(opts: {
 
     const urgent = store.reminders.filter((r) => r.status === "gecikti" || r.status === "yaklasiyor");
     const chips: string[] = [];
-    for (const r of urgent) chips.push(`<span class="hchip warn"><span class="d"></span>${chipText(r)}</span>`);
+    for (const r of urgent) chips.push(`<span class="hchip warn"><span class="d"></span>${escapeHtml(chipText(r))}</span>`);
     if (pending > 0) chips.push(`<span class="hchip warn"><span class="d"></span>${pending} öneri karar bekliyor</span>`);
     if (chips.length === 0) chips.push(`<span class="hchip ok"><span class="d"></span>Tüm bakımlar güncel</span>`);
     chipsEl.innerHTML = chips.join("");
@@ -46,7 +59,6 @@ export function initCustomerView(opts: {
 
     timelineEl.innerHTML = "";
 
-    const suggestions = store.cart.filter((i) => i.kind === "oneri");
     if (suggestions.length > 0) {
       const rec = document.createElement("div");
       rec.className = "tl-record pending";

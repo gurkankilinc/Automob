@@ -17,7 +17,7 @@ import { BODY_CONFIGS, ALL_REGION_IDS } from "./scene/carWireframe";
 import { demoVehicle } from "./data/demoVehicle";
 import { service } from "./data/service";
 import { CATALOG, REGION_LABELS, type CatalogItem } from "./data/catalog";
-import { store } from "./state/store";
+import { store, formatDate } from "./state/store";
 import { auth } from "./state/auth";
 import type { RegionMode } from "./scene/regions";
 import { computeReminders, type Reminder } from "./domain/reminders";
@@ -31,7 +31,7 @@ import type { PanelState } from "./data/bodyPanels";
 import { openCatalog } from "./ui/catalogModal";
 import { openReport, type ReportData } from "./ui/report";
 import { showToast } from "./ui/toast";
-import { initLoginStage, setAuthBusy, playLaunch } from "./ui/loginStage";
+import { initLoginStage, setAuthBusy, playLaunch, stopLoginStage } from "./ui/loginStage";
 import { runSplash } from "./ui/splash";
 import { initChrome, syncTabIndicator } from "./ui/chrome";
 
@@ -67,6 +67,7 @@ function showApp(): void {
  * arkasında koşar, böylece yarım kurulmuş panel görünmez.
  */
 async function enterApp(): Promise<void> {
+  stopLoginStage();
   showApp();
   initChrome();
   if (started) return;
@@ -151,17 +152,25 @@ function initLoginScreen(): void {
 
 // ---------- Backend veri yükleme ----------
 
-/** Bir aracın dosyasını (veri + geçmiş + kaporta) backend'den çekip yerel duruma yazar. */
+/** Bir aracın dosyasını (veri + geçmiş + öneriler + kaporta) backend'den çekip yerel duruma yazar. */
 async function loadVehicleByPlate(plate: string): Promise<boolean> {
   if (!apiOnline) return false;
   try {
-    const [veh, recs, panels] = await Promise.all([
+    const [veh, recs, sugs, panels] = await Promise.all([
       api.getVehicle(plate),
       api.getRecords(plate),
+      api.getSuggestions(plate),
       api.getPanels(plate),
     ]);
     Object.assign(demoVehicle, veh);
     vehicleGeneration++;
+    store.setSuggestions(sugs.map((s) => ({
+      id: s.id,
+      region: s.region as RegionId,
+      title: s.title,
+      price: s.price,
+      note: s.note ?? undefined,
+    })));
     store.replacePanelStatus(panels.map((p) => ({
       panelId: p.panelId,
       state: p.state as PanelState,
@@ -206,7 +215,44 @@ async function bootstrap(): Promise<void> {
     console.warn("Backend verisi alınamadı, yerel tohuma dönüldü:", e);
     return;
   }
-  if (!(await loadVehicleByPlate(demoVehicle.plate))) {
+
+  let loaded = false;
+  if (auth.user?.role === "musteri") {
+    try {
+      const myVehicles = await api.getMyVehicles();
+      if (myVehicles.length > 0) {
+        loaded = await loadVehicleByPlate(myVehicles[0].plate);
+      } else {
+        Object.assign(demoVehicle, {
+          plate: "—",
+          customerId: "—",
+          model: "Kayıtlı araç bulunamadı",
+          year: new Date().getFullYear(),
+          vin: "—",
+          km: 0,
+          owner: auth.user.name,
+          phone: "—",
+        });
+        store.setSuggestions([]);
+        store.replacePanelStatus([]);
+        store.history.splice(0, store.history.length);
+        showToast("Hesabınıza tanımlı araç bulunamadı.");
+        return;
+      }
+    } catch (e) {
+      console.warn("Müşteri araç listesi alınamadı:", e);
+    }
+  } else {
+    loaded = await loadVehicleByPlate(demoVehicle.plate);
+    if (!loaded) {
+      try {
+        const vehicles = await api.getMyVehicles();
+        if (vehicles.length > 0) loaded = await loadVehicleByPlate(vehicles[0].plate);
+      } catch { /* fallback da başarısız */ }
+    }
+  }
+
+  if (!loaded) {
     apiOnline = false;
     setBadge(false);
   }
@@ -255,9 +301,11 @@ async function start(): Promise<void> {
   const bodyParam = new URLSearchParams(location.search).get("body");
   if (bodyParam && bodyParam in BODY_CONFIGS) demoVehicle.bodyType = bodyParam as BodyType;
 
+  const isMusteri = auth.user?.role === "musteri";
+
   // Yarım kalan servis sepetini geri yükle (araç belli olduktan sonra). Taslaklar
   // işletmenin kaydedilmemiş işidir; müşteri aynı tarayıcıda girse de görmemeli.
-  store.loadCartFor(demoVehicle.plate, { useDraft: auth.user?.role !== "musteri" });
+  store.loadCartFor(demoVehicle.plate, { useDraft: !isMusteri, online: apiOnline });
 
   await refreshReminders();
 
@@ -265,7 +313,7 @@ async function start(): Promise<void> {
   const viewport = document.getElementById("viewport")!;
   const gl = document.getElementById("gl") as HTMLCanvasElement;
   const overlay = document.getElementById("overlay") as HTMLCanvasElement;
-  const scene = new AutomobScene(viewport, gl, overlay, demoVehicle.bodyType);
+  const scene = new AutomobScene(viewport, gl, overlay, demoVehicle.bodyType, { canEdit: !isMusteri });
   // Geliştirme derlemesinde sahneyi konsoldan incelenebilir yap (hata ayıklama).
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__scene = scene;
 
@@ -276,18 +324,24 @@ async function start(): Promise<void> {
     for (const id of ALL_REGION_IDS) {
       const mode = hidden.has(id) ? "off" : store.regionMode(id);
       scene.setRegionMode(id, mode);
-      const first = store.cart.find((i) => i.region === id);
+      const firstCart = store.cart.find((i) => i.region === id);
+      const firstSug = store.suggestions.find((s) => s.region === id);
       scene.setLabelText(
         id,
-        first
-          ? first.kind === "oneri"
-            ? `${first.title} — önerildi`
-            : `${first.title} · ${demoVehicle.km.toLocaleString("tr-TR")} km`
-          : REGION_LABELS[id],
+        firstCart
+          ? firstCart.kind === "oneri"
+            ? `${firstCart.title} — önerildi`
+            : `${firstCart.title} · ${demoVehicle.km.toLocaleString("tr-TR")} km`
+          : firstSug
+            ? `${firstSug.title} — önerildi`
+            : REGION_LABELS[id],
       );
     }
     const done = store.cart.filter((i) => i.kind === "islem").length;
-    const suggest = store.cart.filter((i) => i.kind === "oneri").length;
+    const suggest = new Set([
+      ...store.suggestions.map((s) => `${s.region}::${s.title}`),
+      ...store.cart.filter((i) => i.kind === "oneri").map((i) => `${i.region}::${i.title}`),
+    ]).size;
     document.getElementById("op-summary")!.textContent = `${done} işlem · ${suggest} öneri`;
   }
 
@@ -331,6 +385,7 @@ async function start(): Promise<void> {
       demoVehicle.bodyType = body;
       scene.setBodyType(body);
       syncScene();
+      syncPartButtons();
       renderMeta(body);
       setActiveBody(body);
       // Kasa tipi araç dosyasının parçası — seçim kalıcı olmalı, yoksa yenilemede
@@ -342,6 +397,7 @@ async function start(): Promise<void> {
           demoVehicle.bodyType = previous;
           scene.setBodyType(previous);
           syncScene();
+          syncPartButtons();
           renderMeta(previous);
           setActiveBody(previous);
           showToast("Kasa tipi kaydedilemedi.");
@@ -374,13 +430,19 @@ async function start(): Promise<void> {
   }
   function syncPartButtons(): void {
     let anyOpen = false;
+    let visibleCount = 0;
     for (const [id, b] of partBtns) {
+      const exists = scene.hasPart(id);
+      b.hidden = !exists;
+      if (!exists) continue;
+      visibleCount++;
       const open = scene.isPartOpen(id);
       if (open) anyOpen = true;
       b.classList.toggle("open", open);
       b.setAttribute("aria-pressed", open ? "true" : "false");
       b.title = `${PART_SHORT[id]} — ${open ? "açık (kapatmak için tıkla)" : "kapalı (açmak için tıkla)"}`;
     }
+    partsAllBtn.hidden = visibleCount === 0;
     partsAllBtn.textContent = anyOpen ? "Tümünü kapat" : "Tümünü aç";
   }
   partsAllBtn.addEventListener("click", () => {
@@ -434,7 +496,6 @@ async function start(): Promise<void> {
   scene.onViewInterrupted = () => setActiveCam("orbit");
 
   // ---------- Görünümler (sekme + hash) ----------
-  const isMusteri = auth.user?.role === "musteri";
   type Tab = "servis" | "musteriler" | "musteri" | "kaporta";
   const tabButtons = [...document.querySelectorAll<HTMLButtonElement>(".tab")];
   if (isMusteri) {
@@ -473,46 +534,113 @@ async function start(): Promise<void> {
 
   // ---------- Rapor ----------
   let lastReport: ReportData | null = null;
+  let saving = false;
+  let customerSearch: { refresh: () => void } | null = null;
 
   function buildReportData(): ReportData {
-    const done = store.cart.filter((i) => i.kind === "islem");
-    const suggest = store.cart.filter((i) => i.kind === "oneri");
+    const doneCart = store.cart.filter((i) => i.kind === "islem");
+    const useLatestHistory = isMusteri && doneCart.length === 0 && store.history.length > 0;
+    const latestRec = useLatestHistory ? store.history[0] : null;
+    const operations = latestRec
+      ? latestRec.items.map((i) => ({ title: i.title, price: i.price ?? 0, photos: i.photos }))
+      : doneCart.map((i) => ({ title: i.title, price: i.price, photos: i.photos }));
+
+    const mergedSuggestions: { region: RegionId; title: string; price: number; photos?: string[] }[] =
+      store.suggestions.map((s) => ({ region: s.region, title: s.title, price: s.price }));
+    for (const c of store.cart.filter((i) => i.kind === "oneri")) {
+      if (!mergedSuggestions.some((s) => s.region === c.region && s.title === c.title)) {
+        mergedSuggestions.push({ region: c.region, title: c.title, price: c.price, photos: c.photos });
+      }
+    }
+
     const modes = new Map<RegionId, RegionMode>();
-    for (const i of suggest) modes.set(i.region, "suggest");
-    for (const i of done) modes.set(i.region, "done"); // işlem, öneriyi ezer
+    for (const s of mergedSuggestions) modes.set(s.region, "suggest");
+    if (latestRec) {
+      for (const it of latestRec.items) if (it.region) modes.set(it.region, "done");
+    } else {
+      for (const i of doneCart) modes.set(i.region, "done"); // işlem, öneriyi ezer
+    }
+
+    const total = operations.reduce((sum, op) => sum + op.price, 0);
     return {
       serviceName: service.name,
-      date: new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "short", year: "numeric" }),
-      km: demoVehicle.km,
+      date: latestRec
+        ? formatDate(latestRec.dateIso)
+        : new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "short", year: "numeric" }),
+      km: latestRec ? latestRec.km : demoVehicle.km,
       plate: demoVehicle.plate,
       model: demoVehicle.model,
       bodyLabel: BODY_CONFIGS[demoVehicle.bodyType].label,
       snapshot: scene.captureReport(modes),
-      operations: done.map((i) => ({ title: i.title, price: i.price, photos: i.photos })),
-      suggestions: suggest.map((i) => ({ title: i.title, price: i.price, photos: i.photos })),
-      total: store.totalDone(),
+      operations,
+      suggestions: mergedSuggestions.map((s) => ({ title: s.title, price: s.price, photos: s.photos })),
+      total,
     };
   }
 
   async function saveAndReport(): Promise<void> {
+    if (saving) return;
     const done = store.cart.filter((i) => i.kind === "islem");
-    const data = buildReportData(); // kayıttan önce (fotoğraflı işlemler sepette)
-    const record = store.save(demoVehicle.km);
-    if (!record) return;
-    lastReport = data;
-    openReport(data);
-    if (apiOnline) {
-      try {
-        await api.createRecord(demoVehicle.plate, {
-          km: demoVehicle.km,
-          items: done.map((i) => ({ region: i.region, title: i.title, price: i.price, photos: i.photos ?? null })),
-        });
-        showToast("Servis kaydı backend'e işlendi.");
-      } catch {
-        showToast("Backend'e yazılamadı — yerel kayıt tutuldu.");
+    const cartSuggests = store.cart.filter((i) => i.kind === "oneri");
+    if (done.length === 0) return;
+
+    const saveBtn = document.getElementById("save-btn") as HTMLButtonElement;
+    saving = true;
+    saveBtn.disabled = true;
+
+    try {
+      const data = buildReportData(); // kayıttan önce (fotoğraflı işlemler sepette)
+      const record = store.save(demoVehicle.km);
+      if (!record) return;
+      lastReport = data;
+      openReport(data);
+
+      if (apiOnline) {
+        const plate = demoVehicle.plate;
+        const cleanPhotos = (photos?: string[]) => {
+          const kept = photos?.filter((u) => !u.startsWith("blob:") && !u.startsWith("data:"));
+          return kept?.length ? kept : null;
+        };
+        try {
+          await api.createRecord(plate, {
+            km: demoVehicle.km,
+            items: done.map((i) => ({
+              region: i.region,
+              title: i.title,
+              price: i.price,
+              photos: cleanPhotos(i.photos),
+            })),
+          });
+          for (const s of cartSuggests) {
+            const exists = store.suggestions.some((ex) => ex.region === s.region && ex.title === s.title);
+            if (!exists) {
+              await api.createSuggestion(plate, {
+                region: s.region,
+                title: s.title,
+                price: s.price,
+                note: s.note ?? null,
+              });
+            }
+          }
+          const freshSugs = await api.getSuggestions(plate);
+          store.setSuggestions(freshSugs.map((s) => ({
+            id: s.id,
+            region: s.region as RegionId,
+            title: s.title,
+            price: s.price,
+            note: s.note ?? undefined,
+          })));
+          customerSearch?.refresh();
+          showToast("Servis kaydı backend'e işlendi.");
+        } catch {
+          showToast("Backend'e yazılamadı — yerel kayıt tutuldu.");
+        }
       }
+      await refreshReminders();
+    } finally {
+      saving = false;
+      saveBtn.disabled = !store.cart.some((i) => i.kind === "islem");
     }
-    await refreshReminders();
   }
 
   document.getElementById("report-btn")!.addEventListener("click", () => {
@@ -542,6 +670,7 @@ async function start(): Promise<void> {
           store.notify();
           showToast(`Km geriye alınamaz — ${updated.km.toLocaleString("tr-TR")} km olarak kaldı.`);
         }
+        customerSearch?.refresh();
       } catch {
         if (gen !== vehicleGeneration) return;
         demoVehicle.km = previous;
@@ -586,16 +715,19 @@ async function start(): Promise<void> {
       return;
     }
     hidden.clear();
+    lastReport = null;
+    scene.inspectRegion(null);
     scene.setAllParts(false);
-    syncPartButtons();
     if (!(await loadVehicleByPlate(plate))) {
       showToast("Araç verisi yüklenemedi.");
       return;
     }
     // Sepet araca bağlıdır: yeni müşterinin kendi taslağı (varsa) yüklenir,
     // öncekinin yarım kalan işlemi kendi aracında saklı kalır.
-    store.loadCartFor(demoVehicle.plate);
+    store.loadCartFor(demoVehicle.plate, { useDraft: !isMusteri, online: apiOnline });
     scene.setBodyType(demoVehicle.bodyType);
+    syncPartButtons();
+    syncInspectButtons();
     setActiveBody(demoVehicle.bodyType);
     renderMeta(demoVehicle.bodyType);
     document.getElementById("plate")!.textContent = demoVehicle.plate;
@@ -606,7 +738,7 @@ async function start(): Promise<void> {
   }
 
   if (!isMusteri) {
-    initCustomerSearch({
+    customerSearch = initCustomerSearch({
       isOnline: () => apiOnline,
       onSelect: (customerId) => void switchToCustomer(customerId),
     });
@@ -629,12 +761,16 @@ async function start(): Promise<void> {
         showToast("Çevrimdışı — kaporta durumu yalnızca bu oturumda saklandı.");
         return;
       }
-      void api.setPanel(demoVehicle.plate, panelId, { state, note })
+      const plate = demoVehicle.plate;
+      const gen = vehicleGeneration;
+      void api.setPanel(plate, panelId, { state, note })
         .catch(async (err) => {
+          if (gen !== vehicleGeneration) return;
           console.warn("Kaporta durumu kaydedilemedi:", err);
           showToast("Kaporta durumu kaydedilemedi — sunucudaki hâline dönüldü.");
           try {
-            const fresh = await api.getPanels(demoVehicle.plate);
+            const fresh = await api.getPanels(plate);
+            if (gen !== vehicleGeneration) return;
             store.replacePanelStatus(fresh.map((p) => ({
               panelId: p.panelId, state: p.state as PanelState, note: p.note ?? undefined,
             })));
@@ -651,10 +787,10 @@ async function start(): Promise<void> {
   switchTab(parseTab(location.hash));
   syncScene();
 
-  // Derin bağlantı: ?catalog=motor|fren|amortisor ile kalem ekleme penceresini aç
+  // Derin bağlantı: ?catalog=motor|fren|... ile kalem ekleme penceresini aç (yalnızca işletme)
   const catParam = new URLSearchParams(location.search).get("catalog");
-  if (catParam === "motor" || catParam === "fren" || catParam === "amortisor") {
-    openCatalog(catParam);
+  if (!isMusteri && catParam && ALL_REGION_IDS.includes(catParam as RegionId)) {
+    openCatalog(catParam as RegionId);
   }
   // Derin bağlantı: ?report ile mevcut durumdan raporu aç
   if (new URLSearchParams(location.search).has("report")) {

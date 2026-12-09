@@ -81,12 +81,33 @@ export interface PanelStatus {
   note?: string;
 }
 
+export interface SuggestionItem {
+  id: number;
+  region: RegionId;
+  title: string;
+  price: number;
+  note?: string;
+}
+
+function localDateIso(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export const store = {
   cart: [] as CartItem[],
+  suggestions: [] as SuggestionItem[],
   history: [] as ServiceRecord[],
   reminders: [] as Reminder[],
   /** Kaporta/boya durumu — backend'den yüklenir, değişiklik oraya yazılır. */
   panelStatus: {} as Partial<Record<PanelId, PanelStatus>>,
+
+  setSuggestions(list: SuggestionItem[]): void {
+    this.suggestions = list;
+    this.notify();
+  },
 
   setPanelState(id: PanelId, state: PanelState, note?: string): void {
     this.panelStatus[id] = { state, note };
@@ -121,14 +142,21 @@ export const store = {
    * taslak yazılmamışsa (ilk açılış) demo aracı için tanıtım sepeti kurulur ve
    * hemen taslağa yazılır — sonraki ziyarette yeniden üretilmez.
    *
-   * `useDraft: false` (müşteri rolü): taslak ne okunur ne yazılır; yalnızca
-   * tanıtım sepeti gösterilir. Taslaklar işletmenin kaydedilmemiş işidir.
+   * `useDraft: false` (müşteri rolü): taslak ne okunur ne yazılır; backend
+   * bağlıysa gerçek öneriler `store.suggestions`'tan gelir, çevrimdışıysa
+   * yalnızca tanıtım sepeti gösterilir.
    */
-  loadCartFor(plate: string, { useDraft = true }: { useDraft?: boolean } = {}): void {
+  loadCartFor(plate: string, { useDraft = true, online = false }: { useDraft?: boolean; online?: boolean } = {}): void {
     draftPlate = useDraft ? plate : null;
     const saved = useDraft ? readDraft(plate) : null;
-    this.cart = saved ?? (draftKey(plate) === draftKey(DEMO_PLATE) ? demoCart() : []);
-    if (saved === null && this.cart.length > 0) persistCart();
+    if (saved !== null) {
+      this.cart = saved;
+    } else if (!useDraft && online) {
+      this.cart = [];
+    } else {
+      this.cart = draftKey(plate) === draftKey(DEMO_PLATE) ? demoCart() : [];
+    }
+    if (saved === null && useDraft && this.cart.length > 0) persistCart();
     // Saklı kalemlerin id'leri yeniden kullanılmasın
     nextId = Math.max(nextId, ...this.cart.map((i) => i.id + 1), 1);
     this.notify();
@@ -156,9 +184,8 @@ export const store = {
   save(km: number): ServiceRecord | null {
     const done = this.cart.filter((i) => i.kind === "islem");
     if (done.length === 0) return null;
-    const now = new Date();
     const record: ServiceRecord = {
-      dateIso: now.toISOString().slice(0, 10),
+      dateIso: localDateIso(new Date()),
       km,
       items: done.map((i) => ({ region: i.region, title: i.title, price: i.price, photos: i.photos })),
     };
@@ -169,10 +196,11 @@ export const store = {
     return record;
   },
 
-  /** Sepetten türetilen bölge durumu: işlem > öneri > kapalı. */
+  /** Sepetten veya sunucu önerilerinden türetilen bölge durumu: işlem > öneri > kapalı. */
   regionMode(region: RegionId): RegionMode {
     if (this.cart.some((i) => i.region === region && i.kind === "islem")) return "done";
     if (this.cart.some((i) => i.region === region && i.kind === "oneri")) return "suggest";
+    if (this.suggestions.some((s) => s.region === region)) return "suggest";
     return "off";
   },
 
