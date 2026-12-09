@@ -4,6 +4,7 @@ import { store, formatTL, type ItemKind } from "../state/store";
 import { api } from "../api/client";
 import { showToast } from "./toast";
 import { openLightbox } from "./lightbox";
+import { escapeHtml } from "./escapeHtml";
 
 /**
  * Katalog seçim penceresi: bir bölgeye ait kalemleri gruplu listeler,
@@ -171,7 +172,7 @@ function renderBody(): void {
       row.classList.toggle("selected", selected.has(item.title));
       row.innerHTML = `
         <span class="cat-check" aria-hidden="true"></span>
-        <span class="cat-name">${item.title}</span>
+        <span class="cat-name">${escapeHtml(item.title)}</span>
         <span class="cat-price">${inCart ? "Sepette" : formatTL(item.price)}</span>`;
       if (!inCart) {
         row.addEventListener("click", () => {

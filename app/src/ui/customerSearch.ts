@@ -1,4 +1,5 @@
 import { api, type ApiCustomerSummary } from "../api/client";
+import { escapeHtml } from "./escapeHtml";
 
 /** "Müşteriler" sekmesi: müşteri ID/ad/plaka ile arama + tıklanabilir sonuç listesi. */
 export function initCustomerSearch(opts: {
@@ -26,10 +27,10 @@ export function initCustomerSearch(opts: {
       row.type = "button";
       row.className = "customer-row";
       row.innerHTML =
-        `<span class="avatar">${c.owner.charAt(0)}</span>` +
+        `<span class="avatar">${escapeHtml(c.owner.charAt(0))}</span>` +
         `<span class="cr-body">` +
-        `<span class="cr-top"><span class="cr-name">${c.owner}</span><span class="cr-id">${c.customerId}</span></span>` +
-        `<span class="cr-sub"><span class="plate">${c.plate}</span><span>${c.model}</span>` +
+        `<span class="cr-top"><span class="cr-name">${escapeHtml(c.owner)}</span><span class="cr-id">${escapeHtml(c.customerId)}</span></span>` +
+        `<span class="cr-sub"><span class="plate">${escapeHtml(c.plate)}</span><span>${escapeHtml(c.model)}</span>` +
         `<span>${c.km.toLocaleString("tr-TR")} km</span></span>` +
         `</span>`;
       row.addEventListener("click", () => opts.onSelect(c.customerId));

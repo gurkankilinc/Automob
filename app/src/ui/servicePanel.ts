@@ -6,6 +6,7 @@ import { openCatalog } from "./catalogModal";
 import { showToast } from "./toast";
 import { renderThumbs } from "./photos";
 import { renderReminderList } from "./reminderList";
+import { escapeHtml } from "./escapeHtml";
 
 const MODE_CHIP: Record<string, string> = { done: "Değişti", suggest: "Öneri", off: "—" };
 
@@ -38,8 +39,8 @@ export function initServicePanel(opts: {
       const li = document.createElement("li");
       li.className = `interactive mode-${mode}`;
       li.innerHTML =
-        `<span class="dot"></span><span class="name">${REGION_LABELS[id]}</span>` +
-        `<span class="chip">${MODE_CHIP[mode]}</span>`;
+        `<span class="dot"></span><span class="name">${escapeHtml(REGION_LABELS[id])}</span>` +
+        `<span class="chip">${escapeHtml(MODE_CHIP[mode])}</span>`;
       li.addEventListener("click", () => opts.onRegionRowClick(id));
       const add = document.createElement("button");
       add.className = "add";
@@ -56,7 +57,7 @@ export function initServicePanel(opts: {
     for (const name of staticRegions) {
       const li = document.createElement("li");
       li.className = "static";
-      li.innerHTML = `<span class="dot"></span><span class="name">${name}</span>`;
+      li.innerHTML = `<span class="dot"></span><span class="name">${escapeHtml(name)}</span>`;
       regionList.appendChild(li);
     }
     regionCount.textContent = `${active} aktif`;
@@ -76,8 +77,8 @@ export function initServicePanel(opts: {
       const body = document.createElement("div");
       body.className = "body";
       body.innerHTML =
-        `<div class="title"><span class="name">${item.title}</span><span class="price">${formatTL(item.price)}</span></div>` +
-        (metaParts.length ? `<div class="meta">${metaParts.join(" · ")}</div>` : "");
+        `<div class="title"><span class="name">${escapeHtml(item.title)}</span><span class="price">${formatTL(item.price)}</span></div>` +
+        (metaParts.length ? `<div class="meta">${metaParts.map((p) => escapeHtml(String(p))).join(" · ")}</div>` : "");
       if (item.photos?.length) body.appendChild(renderThumbs(item.photos));
       div.appendChild(body);
       const rm = document.createElement("button");
@@ -163,5 +164,5 @@ function renderVehicleCard(): void {
 }
 
 function cell(k: string, val: string): string {
-  return `<div><span class="mini-k">${k}</span><span class="mini-v">${val}</span></div>`;
+  return `<div><span class="mini-k">${escapeHtml(k)}</span><span class="mini-v">${escapeHtml(val)}</span></div>`;
 }

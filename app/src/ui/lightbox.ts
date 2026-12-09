@@ -1,3 +1,5 @@
+import { isSafeImageUrl } from "./escapeHtml";
+
 /** Tam ekran fotoğraf önizleme — çoklu fotoğrafta ileri/geri gezinme. */
 
 let root: HTMLElement | null = null;
@@ -35,7 +37,9 @@ function build(): void {
 }
 
 function render(): void {
-  imgEl.src = urls[idx];
+  const url = urls[idx];
+  if (url && isSafeImageUrl(url)) imgEl.src = url;
+  else imgEl.removeAttribute("src");
   const multi = urls.length > 1;
   counterEl.textContent = multi ? `${idx + 1} / ${urls.length}` : "";
   counterEl.hidden = !multi;
@@ -43,14 +47,17 @@ function render(): void {
 }
 
 function step(d: number): void {
+  if (urls.length === 0) return;
   idx = (idx + d + urls.length) % urls.length;
   render();
 }
 
 export function openLightbox(list: string[], start = 0): void {
+  const safe = list.filter(isSafeImageUrl);
+  if (safe.length === 0) return;
   if (!root) build();
-  urls = list;
-  idx = start;
+  urls = safe;
+  idx = Math.min(Math.max(0, start), safe.length - 1);
   render();
   root!.classList.add("open");
 }

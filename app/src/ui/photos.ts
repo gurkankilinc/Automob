@@ -1,10 +1,12 @@
 import { openLightbox } from "./lightbox";
+import { isSafeImageUrl } from "./escapeHtml";
 
 /** Küçük fotoğraf şeridi — tıklayınca tam ekran önizleme açar. */
 export function renderThumbs(urls: string[], max = 4): HTMLElement {
+  const safeUrls = urls.filter(isSafeImageUrl);
   const strip = document.createElement("div");
   strip.className = "photo-thumbs";
-  const shown = urls.slice(0, max);
+  const shown = safeUrls.slice(0, max);
   shown.forEach((url, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -16,12 +18,12 @@ export function renderThumbs(urls: string[], max = 4): HTMLElement {
     btn.appendChild(img);
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openLightbox(urls, i);
+      openLightbox(safeUrls, i);
     });
-    if (i === max - 1 && urls.length > max) {
+    if (i === max - 1 && safeUrls.length > max) {
       const more = document.createElement("span");
       more.className = "thumb-more";
-      more.textContent = `+${urls.length - max + 1}`;
+      more.textContent = `+${safeUrls.length - max + 1}`;
       btn.appendChild(more);
     }
     strip.appendChild(btn);

@@ -1,6 +1,7 @@
 import type { Reminder } from "../domain/reminders";
 import { STATUS_LABEL, remainingText } from "./reminderFormat";
 import { sortBySeverity } from "../domain/reminders";
+import { escapeHtml } from "./escapeHtml";
 
 /**
  * Hatırlatma listesini `<ul>` içine render eder. `onRowClick` verilirse (ve bölgesi
@@ -23,10 +24,10 @@ export function renderReminderList(
     li.innerHTML =
       `<div class="top-line">` +
       `<span class="dot"></span>` +
-      `<span class="rname">${r.title}</span>` +
-      `<span class="chip">${STATUS_LABEL[r.status]}</span>` +
+      `<span class="rname">${escapeHtml(r.title)}</span>` +
+      `<span class="chip">${escapeHtml(STATUS_LABEL[r.status])}</span>` +
       `</div>` +
-      `<span class="rrem">${remainingText(r)}</span>`;
+      `<span class="rrem">${escapeHtml(remainingText(r))}</span>`;
 
     if (clickable) {
       li.addEventListener("click", () => opts.onRowClick!(r.region!));

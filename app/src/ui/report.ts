@@ -1,6 +1,7 @@
 import { formatTL } from "../state/store";
 import { renderThumbs } from "./photos";
 import { showToast } from "./toast";
+import { escapeHtml, isSafeImageUrl } from "./escapeHtml";
 
 export interface ReportLine {
   title: string;
@@ -67,7 +68,7 @@ function lineRow(line: ReportLine, offer: boolean): HTMLElement {
   const head = document.createElement("div");
   head.className = "rp-line-head";
   head.innerHTML =
-    `<span class="rp-line-title">${offer ? "Öneri: " : ""}${line.title}</span>` +
+    `<span class="rp-line-title">${offer ? "Öneri: " : ""}${escapeHtml(line.title)}</span>` +
     `<span class="rp-line-price">${formatTL(line.price)}</span>`;
   row.appendChild(head);
   if (line.photos?.length) row.appendChild(renderThumbs(line.photos));
@@ -82,21 +83,21 @@ export function openReport(data: ReportData): void {
   const head = document.createElement("header");
   head.className = "rp-head";
   head.innerHTML =
-    `<div class="rp-logo">${data.serviceName}</div>` +
-    `<div class="rp-meta">${data.date} · ${data.km.toLocaleString("tr-TR")} km</div>`;
+    `<div class="rp-logo">${escapeHtml(data.serviceName)}</div>` +
+    `<div class="rp-meta">${escapeHtml(data.date)} · ${data.km.toLocaleString("tr-TR")} km</div>`;
   cardBody.appendChild(head);
 
   const veh = document.createElement("div");
   veh.className = "rp-vehicle";
   veh.innerHTML =
-    `<span class="rp-plate">${data.plate}</span>` +
-    `<span>${data.model} · ${data.bodyLabel}</span>`;
+    `<span class="rp-plate">${escapeHtml(data.plate)}</span>` +
+    `<span>${escapeHtml(data.model)} · ${escapeHtml(data.bodyLabel)}</span>`;
   cardBody.appendChild(veh);
 
   const snap = document.createElement("div");
   snap.className = "rp-snap";
   const img = document.createElement("img");
-  img.src = data.snapshot;
+  if (isSafeImageUrl(data.snapshot)) img.src = data.snapshot;
   img.alt = "Araç 3D anlık görüntüsü";
   snap.appendChild(img);
   cardBody.appendChild(snap);
