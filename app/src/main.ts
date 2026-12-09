@@ -98,7 +98,9 @@ async function attemptLogin(email: string, password: string): Promise<void> {
     // hata "şifre yanlış" diye raporlanmasın.
     setLoginError(
       e instanceof ApiHttpError
-        ? "E-posta veya şifre hatalı."
+        ? e.status === 401
+          ? "E-posta veya şifre hatalı."
+          : e.message || "Sunucu hatası oluştu."
         : "Sunucuya ulaşılamıyor. Backend'in çalıştığından emin olun.",
     );
     btn.disabled = false;
@@ -164,28 +166,30 @@ async function loadVehicleByPlate(plate: string): Promise<boolean> {
     ]);
     Object.assign(demoVehicle, veh);
     vehicleGeneration++;
-    store.setSuggestions(sugs.map((s) => ({
-      id: s.id,
-      region: s.region as RegionId,
-      title: s.title,
-      price: s.price,
-      note: s.note ?? undefined,
-    })));
-    store.replacePanelStatus(panels.map((p) => ({
-      panelId: p.panelId,
-      state: p.state as PanelState,
-      note: p.note ?? undefined,
-    })));
-    store.history.splice(0, store.history.length, ...recs.map((r) => ({
-      dateIso: r.dateIso,
-      km: r.km,
-      items: r.items.map((it) => ({
-        region: it.region as RegionId | null,
-        title: it.title,
-        price: it.price,
-        photos: it.photos ?? undefined,
+    store.loadVehicleData({
+      suggestions: sugs.map((s) => ({
+        id: s.id,
+        region: s.region as RegionId,
+        title: s.title,
+        price: s.price,
+        note: s.note ?? undefined,
       })),
-    })));
+      panels: panels.map((p) => ({
+        panelId: p.panelId,
+        state: p.state as PanelState,
+        note: p.note ?? undefined,
+      })),
+      history: recs.map((r) => ({
+        dateIso: r.dateIso,
+        km: r.km,
+        items: r.items.map((it) => ({
+          region: it.region as RegionId | null,
+          title: it.title,
+          price: it.price,
+          photos: it.photos ?? undefined,
+        })),
+      })),
+    });
     return true;
   } catch (e) {
     console.warn("Araç verisi alınamadı:", e);
@@ -428,6 +432,7 @@ async function start(): Promise<void> {
     partsBtnWrap.appendChild(b);
     partBtns.set(id, b);
   }
+  const partsBox = document.getElementById("parts-box");
   function syncPartButtons(): void {
     let anyOpen = false;
     let visibleCount = 0;
@@ -442,8 +447,10 @@ async function start(): Promise<void> {
       b.setAttribute("aria-pressed", open ? "true" : "false");
       b.title = `${PART_SHORT[id]} — ${open ? "açık (kapatmak için tıkla)" : "kapalı (açmak için tıkla)"}`;
     }
+    if (partsBox) partsBox.hidden = visibleCount === 0;
     partsAllBtn.hidden = visibleCount === 0;
     partsAllBtn.textContent = anyOpen ? "Tümünü kapat" : "Tümünü aç";
+    scene.syncOverlayLayout();
   }
   partsAllBtn.addEventListener("click", () => {
     const anyOpen = PART_ORDER.some((id) => scene.isPartOpen(id));
@@ -671,12 +678,12 @@ async function start(): Promise<void> {
           showToast(`Km geriye alınamaz — ${updated.km.toLocaleString("tr-TR")} km olarak kaldı.`);
         }
         customerSearch?.refresh();
-      } catch {
+      } catch (e) {
         if (gen !== vehicleGeneration) return;
         demoVehicle.km = previous;
         renderMeta(demoVehicle.bodyType);
         store.notify();
-        showToast("Km kaydedilemedi — sunucuya yazılamadı.");
+        showToast(e instanceof ApiHttpError ? e.message : "Km kaydedilemedi — sunucuya yazılamadı.");
         return;
       }
     }

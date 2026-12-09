@@ -109,6 +109,19 @@ export const store = {
     this.notify();
   },
 
+  /** Araç geçmişi, önerileri ve kaporta durumunu tek seferde günceller (tek notify). */
+  loadVehicleData(data: {
+    history: ServiceRecord[];
+    suggestions: SuggestionItem[];
+    panels: { panelId: string; state: PanelState; note?: string }[];
+  }): void {
+    this.history.splice(0, this.history.length, ...data.history);
+    this.suggestions = data.suggestions;
+    this.panelStatus = {};
+    for (const p of data.panels) this.panelStatus[p.panelId as PanelId] = { state: p.state, note: p.note };
+    this.notify();
+  },
+
   setPanelState(id: PanelId, state: PanelState, note?: string): void {
     this.panelStatus[id] = { state, note };
     this.notify();

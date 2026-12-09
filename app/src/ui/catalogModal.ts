@@ -36,6 +36,7 @@ let current: RegionId | null = null;
 const selected = new Set<string>();
 let kind: ItemKind = "islem";
 let entries: PhotoEntry[] = [];
+let sessionId = 0;
 
 const GROUP_ORDER: CatalogItem["group"][] = ["paket", "parca", "iscilik"];
 
@@ -193,6 +194,7 @@ function updateAddBtn(): void {
 }
 
 async function commit(): Promise<void> {
+  const sid = sessionId;
   const region = current!;
   const note = noteInput.value.trim();
   const pending = entries.filter((e) => !e.settled);
@@ -200,24 +202,33 @@ async function commit(): Promise<void> {
   addBtn.disabled = true;
   if (pending.length > 0) addBtn.textContent = "Yükleniyor…";
   await Promise.all(entries.map((e) => e.uploading));
+  if (sid !== sessionId) return;
 
-  const finalPhotos = entries.map((e) => e.serverUrl ?? e.previewUrl);
+  const finalPhotos = entries.map((e) => {
+    if (e.serverUrl) {
+      URL.revokeObjectURL(e.previewUrl);
+      return e.serverUrl;
+    }
+    return e.previewUrl;
+  });
+  const photoList = finalPhotos.length ? finalPhotos : undefined;
   let added = 0;
   for (const item of CATALOG[region]) {
     if (!selected.has(item.title)) continue;
-    if (store.addItem(region, item.title, item.price, kind, note || undefined, finalPhotos.slice())) added++;
+    if (store.addItem(region, item.title, item.price, kind, note || undefined, photoList?.slice())) added++;
   }
   showToast(
     added > 0
       ? `${REGION_LABELS[region]}: ${added} kalem ${kind === "oneri" ? "öneri olarak " : ""}eklendi.`
       : "Kalem eklenemedi.",
   );
-  entries = []; // sahiplik kalemlere geçti; blob URL'leri revoke etme (küçük kalemler, oturum sonunda GC)
+  entries = []; // sahiplik kalemlere geçti (sunucuya yüklenmeyen blob URL'leri oturum sonunda GC edilir)
   close(true);
 }
 
 export function openCatalog(region: RegionId): void {
   if (!root) build();
+  sessionId++;
   current = region;
   selected.clear();
   kind = "islem";
@@ -237,6 +248,7 @@ export function openCatalog(region: RegionId): void {
 }
 
 function close(committed: boolean): void {
+  sessionId++;
   if (!committed) for (const e of entries) URL.revokeObjectURL(e.previewUrl);
   entries = [];
   root?.classList.remove("open");

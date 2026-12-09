@@ -122,8 +122,11 @@ export function initServicePanel(opts: {
   function commitKm(): void {
     const raw = cartKm.value.trim();
     const km = Math.round(Number(raw));
-    if (raw === "" || !Number.isFinite(km) || km < 0) {
+    if (raw === "" || !Number.isFinite(km) || km < 0 || km > 5_000_000) {
       cartKm.value = String(demoVehicle.km);
+      if (raw !== "" && (!Number.isFinite(km) || km < 0 || km > 5_000_000)) {
+        showToast("Geçerli bir km girin (0 – 5.000.000).");
+      }
       return;
     }
     if (km === demoVehicle.km) return;

@@ -1235,12 +1235,12 @@ button {
 }
 
 #lab-amortisor {
-  top: 70px;
+  top: var(--hud-top-left, 70px);
   left: 14px;
 }
 
 #lab-motor {
-  top: 150px;
+  top: calc(var(--hud-top-left, 70px) + 80px);
   left: 14px;
 }
 
@@ -1253,9 +1253,10 @@ button {
 .inspect-hud-card {
   position: absolute;
   z-index: 25;
-  top: 70px;
+  top: var(--hud-top-right, 70px);
   right: 14px;
   width: 310px;
+  max-width: calc(100% - 28px);
   background: var(--stage-chrome-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -2654,13 +2655,19 @@ button {
   }
 
   .app,
+  #login-screen,
+  #splash,
   .toast,
   .modal-backdrop,
   .lightbox {
     display: none !important;
   }
 
-  .report-backdrop {
+  .report-backdrop:not(.open) {
+    display: none !important;
+  }
+
+  .report-backdrop.open {
     position: static !important;
     display: block !important;
     background: #fff !important;
@@ -2911,6 +2918,7 @@ button {
   position: absolute;
   z-index: 10;
   top: 14px;
+  max-width: calc(50% - 20px);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2921,6 +2929,10 @@ button {
   border-radius: 999px;
   padding: 5px 10px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.parts-toolbar[hidden] {
+  display: none !important;
 }
 
 .parts-toolbar.top-left {
