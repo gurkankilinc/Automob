@@ -354,8 +354,7 @@ export class AutomobScene {
     return this.modes.get(id) ?? "off";
   }
 
-  setRegionMode(id: RegionId, mode: RegionMode): void {
-    this.modes.set(id, mode);
+  private applyRegionVisual(id: RegionId, mode: RegionMode): void {
     const rt = this.regions.get(id);
     if (!rt) return;
     rt.lines.material =
@@ -367,6 +366,11 @@ export class AutomobScene {
       m.opacity = 0.85;
       m.needsUpdate = true;
     }
+  }
+
+  setRegionMode(id: RegionId, mode: RegionMode): void {
+    this.modes.set(id, mode);
+    this.applyRegionVisual(id, mode);
     if (this.activeInspectRegion === id) this.updateHudCard();
   }
 
@@ -434,6 +438,10 @@ export class AutomobScene {
       const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
       this.setPartOpen(engineCover, true);
     }
+    if (name === "motorBay" && this.isRearEngine) {
+      this.startTween({ ...v, azimuth: Math.PI - v.azimuth });
+      return;
+    }
     this.startTween(v);
   }
 
@@ -457,11 +465,25 @@ export class AutomobScene {
     const prevModes = new Map(this.modes);
     const prevPos = this.camera.position.clone();
     const prevTarget = this.target.clone();
+    const prevCarX = this.carGroup?.position.x ?? 0;
+    const prevCarRotZ = this.carGroup?.rotation.z ?? 0;
+    const prevCompPos = new Map<RegionId, { y: number; rotY: number }>();
+
+    if (this.carGroup) {
+      this.carGroup.position.x = 0;
+      this.carGroup.rotation.z = 0;
+    }
+    for (const [rId, cg] of this.compGroups) {
+      prevCompPos.set(rId, { y: cg.position.y, rotY: cg.rotation.y });
+      const def = this.defs.find((d) => d.id === rId);
+      cg.position.y = def ? def.anchor.y : 0;
+      cg.rotation.y = 0;
+    }
 
     this.target.copy(this.carTarget);
     this.applySpherical(VIEWS.orbit.azimuth, VIEWS.orbit.polar, 7.4);
     for (const id of ALL_REGION_IDS) {
-      this.setRegionMode(id, modes.get(id) ?? "off");
+      this.applyRegionVisual(id, modes.get(id) ?? "off");
     }
     this.renderer.setClearColor(PALETTE.stageBg, 1);
     this.renderer.render(this.scene, this.camera);
@@ -469,13 +491,42 @@ export class AutomobScene {
 
     // geri al
     this.renderer.setClearColor(0x000000, 0);
-    for (const [id, m] of prevModes) this.setRegionMode(id, m);
+    for (const id of ALL_REGION_IDS) {
+      this.applyRegionVisual(id, prevModes.get(id) ?? "off");
+    }
+    if (this.carGroup) {
+      this.carGroup.position.x = prevCarX;
+      this.carGroup.rotation.z = prevCarRotZ;
+    }
+    for (const [rId, st] of prevCompPos) {
+      const cg = this.compGroups.get(rId);
+      if (cg) {
+        cg.position.y = st.y;
+        cg.rotation.y = st.rotY;
+      }
+    }
     this.target.copy(prevTarget);
     this.camera.position.copy(prevPos);
     this.camera.lookAt(this.target);
     this.controls.target.copy(this.target);
     this.controls.update();
     return url;
+  }
+
+  /** Üst araç çubuklarının yüksekliğine göre etiket ve HUD kartı üst boşluğunu günceller. */
+  public syncOverlayLayout(): void {
+    const partsBox = this.container.querySelector<HTMLElement>("#parts-box");
+    const inspectBox = this.container.querySelector<HTMLElement>("#inspect-box");
+    const topLeft =
+      partsBox && !partsBox.hidden && partsBox.offsetHeight > 0
+        ? partsBox.offsetTop + partsBox.offsetHeight + 12
+        : 14;
+    const topRight =
+      inspectBox && !inspectBox.hidden && inspectBox.offsetHeight > 0
+        ? inspectBox.offsetTop + inspectBox.offsetHeight + 12
+        : 14;
+    this.container.style.setProperty("--hud-top-left", `${topLeft}px`);
+    this.container.style.setProperty("--hud-top-right", `${topRight}px`);
   }
 
   // ---------- Kurulum ----------
@@ -1121,6 +1172,7 @@ export class AutomobScene {
     this.camera.updateProjectionMatrix();
     for (const m of this.carMaterials) m.resolution.set(w, h);
     this.callouts.resize(w, h, dpr);
+    this.syncOverlayLayout();
   }
 
   private frame(t: number): void {

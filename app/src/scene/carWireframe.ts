@@ -1420,29 +1420,31 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
 
   // ================= İÇ MEKÂN — EK DETAY =================
 
-  // ---- Emniyet kemerleri + B sütunu iç kaplaması ----
-  {
-    const bx = cfg.doorSeams[0];
-    for (const s of [1, -1]) {
-      const z = s * (cfg.bodyHalfW - 0.07);
-      S.add([bx, cfg.sillY + 0.06, z], [bx, cfg.beltY + 0.22, z], 3);          // B sütunu
-      S.add([bx + 0.02, cfg.beltY + 0.16, z], [bx + 0.16, 0.56 + L, z - s * 0.05], 3); // kemer bandı
-      S.box(bx - 0.03, cfg.beltY + 0.1, z - s * 0.03, bx + 0.03, cfg.beltY + 0.2, z, 3); // yükseklik ayarı
-      S.box(bx + 0.14, 0.52 + L, z - s * 0.09, bx + 0.2, 0.58 + L, z - s * 0.03, 3);     // toka
+  if (!cfg.noInterior) {
+    // ---- Emniyet kemerleri + B sütunu iç kaplaması ----
+    {
+      const bx = cfg.doorSeams[0];
+      for (const s of [1, -1]) {
+        const z = s * (cfg.bodyHalfW - 0.07);
+        S.add([bx, cfg.sillY + 0.06, z], [bx, cfg.beltY + 0.22, z], 3);          // B sütunu
+        S.add([bx + 0.02, cfg.beltY + 0.16, z], [bx + 0.16, 0.56 + L, z - s * 0.05], 3); // kemer bandı
+        S.box(bx - 0.03, cfg.beltY + 0.1, z - s * 0.03, bx + 0.03, cfg.beltY + 0.2, z, 3); // yükseklik ayarı
+        S.box(bx + 0.14, 0.52 + L, z - s * 0.09, bx + 0.2, 0.58 + L, z - s * 0.03, 3);     // toka
+      }
     }
-  }
 
-  // ---- Arka pencere altı rafı + hoparlörler ----
-  {
-    const px0 = trunkStartX;
-    const px1 = trunkStartX + 0.32;
-    const py = cfg.beltY - 0.04;
-    S.poly([
-      [px0, py, cfg.bodyHalfW - 0.12], [px1, py, cfg.bodyHalfW - 0.12],
-      [px1, py, -(cfg.bodyHalfW - 0.12)], [px0, py, -(cfg.bodyHalfW - 0.12)],
-    ], 3, true);
-    for (const s of [1, -1]) {
-      S.circle((px0 + px1) / 2, py + 0.002, s * (cfg.bodyHalfW - 0.3), 0.075, "xz", 10, 3);
+    // ---- Arka pencere altı rafı + hoparlörler ----
+    {
+      const px0 = trunkStartX;
+      const px1 = trunkStartX + 0.32;
+      const py = cfg.beltY - 0.04;
+      S.poly([
+        [px0, py, cfg.bodyHalfW - 0.12], [px1, py, cfg.bodyHalfW - 0.12],
+        [px1, py, -(cfg.bodyHalfW - 0.12)], [px0, py, -(cfg.bodyHalfW - 0.12)],
+      ], 3, true);
+      for (const s of [1, -1]) {
+        S.circle((px0 + px1) / 2, py + 0.002, s * (cfg.bodyHalfW - 0.3), 0.075, "xz", 10, 3);
+      }
     }
   }
 
