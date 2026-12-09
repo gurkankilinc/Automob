@@ -15,10 +15,18 @@ object AuthConfig {
     const val REALM = "automob"
     const val ISSUER = "automob-server"
     const val AUDIENCE = "automob-clients"
-    private const val SECRET = "automob-dev-secret-do-not-use-in-production"
+    private val SECRET: String =
+        System.getenv("JWT_SECRET")?.takeIf { it.isNotBlank() }
+            ?: "automob-dev-secret-do-not-use-in-production"
     private const val EXPIRY_MS = 7L * 24 * 60 * 60 * 1000 // 7 gün — prototip kolaylığı
 
     val algorithm: Algorithm = Algorithm.HMAC256(SECRET)
+
+    fun parseUserRole(raw: String?): UserRole? = when (raw?.lowercase()) {
+        "isletme" -> UserRole.ISLETME
+        "musteri" -> UserRole.MUSTERI
+        else -> null
+    }
 
     fun generateToken(email: String, role: UserRole, name: String): String =
         JWT.create()

@@ -20,7 +20,10 @@ import org.mindrot.jbcrypt.BCrypt
  */
 object DatabaseFactory {
     fun init(dbPath: String = "automob.db") {
-        Database.connect("jdbc:sqlite:$dbPath", driver = "org.sqlite.JDBC")
+        Database.connect(
+            "jdbc:sqlite:$dbPath?foreign_keys=on&busy_timeout=5000&journal_mode=WAL",
+            driver = "org.sqlite.JDBC",
+        )
         transaction {
             dropObsoleteColumns()
             SchemaUtils.createMissingTablesAndColumns(

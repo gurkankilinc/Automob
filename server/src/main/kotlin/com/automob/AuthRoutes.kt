@@ -25,11 +25,15 @@ fun Application.configureAuthRouting() {
             authenticate("auth-jwt") {
                 get("/me") {
                     val p = call.principal<JWTPrincipal>()!!
+                    val email = p.payload.getClaim("email").asString()
+                    val role = AuthConfig.parseUserRole(p.payload.getClaim("role").asString())
+                        ?: return@get call.respond(HttpStatusCode.Unauthorized, ApiError("Geçersiz oturum rolü."))
+                    val name = p.payload.getClaim("name").asString() ?: email
                     call.respond(
                         MeResponse(
-                            email = p.payload.getClaim("email").asString(),
-                            role = if (p.payload.getClaim("role").asString() == "musteri") UserRole.MUSTERI else UserRole.ISLETME,
-                            name = p.payload.getClaim("name").asString(),
+                            email = email,
+                            role = role,
+                            name = name,
                         ),
                     )
                 }
