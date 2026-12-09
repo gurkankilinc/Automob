@@ -260,7 +260,7 @@ export interface CarWireframe {
   /** Boyanabilir sabit dış yüzey çizgileri */
   paint: Record<PaintZone, Record<Cls, number[]>>;
   /** Menteşeli açılan panolar */
-  parts: Record<OpenablePart, PartDef>;
+  parts: Partial<Record<OpenablePart, PartDef>>;
   regions: Record<RegionId, number[]>;
   cfg: BodyCfg;
 }
@@ -326,7 +326,7 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
   const regions: Record<RegionId, number[]> = {
     motor: [], fren: [], amortisor: [], lastik: [], elektrik: [], egzoz: [], klima: [],
   };
-  const parts = {} as Record<OpenablePart, PartDef>;
+  const parts: Partial<Record<OpenablePart, PartDef>> = {};
 
   const L = cfg.lift;
   const e = cfg.engine;
@@ -455,13 +455,13 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
 
   // Tekerlekler; lastik gövdesi + jant = "lastik" bölgesi, öndeki disk/kaliper = "fren".
   // Tekerlek gerçek bir silindir olarak kurulur: dış yüz + iç yüz + aradaki sırt.
-  function wheel(cx: number, z: number, front: boolean): void {
+  function wheel(cx: number, z: number, front: boolean, centered = false): void {
     const cy = cfg.wheelY;
     const r = cfg.wheelR;
-    const side: 1 | -1 = z > 0 ? 1 : -1;
+    const side: 1 | -1 = z >= 0 ? 1 : -1;
     const wW = r * 0.62;              // lastik genişliği
-    const zo = z;                     // dış yüz (gövde dışına bakan)
-    const zi = z - side * wW;         // iç yüz
+    const zo = centered ? wW / 2 : z; // dış yüz (motosiklette merkezlenmiş)
+    const zi = centered ? -wW / 2 : z - side * wW; // iç yüz
     const T = Rlastik;
     /** Tekerlek düzlemindeki kutupsal nokta. */
     const p = (rad: number, ang: number, zz: number): P =>
@@ -475,7 +475,8 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
       T.add(p(r, a, zo), p(r, a, zi), 3);
     }
     for (const t of [0.34, 0.66]) {                       // çevresel su kanalları
-      T.circle(cx, cy, z - side * wW * t, r * 0.99, "xy", 20, 3);
+      const zc = centered ? wW * (0.5 - t) : z - side * wW * t;
+      T.circle(cx, cy, zc, r * 0.99, "xy", 20, 3);
     }
     T.circle(cx, cy, zo, r * 0.87, "xy", 20, 3);          // omuz çizgisi
     T.circle(cx, cy, zi, r * 0.87, "xy", 16, 3);
@@ -505,7 +506,7 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
 
     // ---- Fren diski: havalandırma delikli, kanallı ----
     const E = front ? Rfren : Rlastik;
-    const zd = z - side * wW * 0.42;                      // disk, lastiğin ortasına yakın
+    const zd = centered ? 0 : z - side * wW * 0.42;       // disk, lastiğin ortasına yakın
     const dR = r * 0.58;
     E.circle(cx, cy, zd, dR, "xy", 18, front ? 2 : 3);
     E.circle(cx, cy, zd, dR * 0.72, "xy", 14, 3);         // sürtünme bandı iç sınırı
@@ -519,10 +520,15 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
       E.add(p(dR * 0.74, a, zd), p(dR * 0.99, a, zd - side * 0.012), 3);
     }
   }
-  wheel(cfg.frontX, cfg.bodyHalfW, true);
-  wheel(cfg.frontX, -cfg.bodyHalfW, true);
-  wheel(cfg.rearX, cfg.bodyHalfW, false);
-  wheel(cfg.rearX, -cfg.bodyHalfW, false);
+  if (body === "motor") {
+    wheel(cfg.frontX, 0, true, true);
+    wheel(cfg.rearX, 0, false, true);
+  } else {
+    wheel(cfg.frontX, cfg.bodyHalfW, true);
+    wheel(cfg.frontX, -cfg.bodyHalfW, true);
+    wheel(cfg.rearX, cfg.bodyHalfW, false);
+    wheel(cfg.rearX, -cfg.bodyHalfW, false);
+  }
 
   // A / C sütunları (sabit yapı — kapılar açılınca yerinde kalır)
   for (const s of [1, -1]) {
@@ -607,8 +613,8 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
 
   // ================= AÇILIR PARÇALAR =================
 
-  // ---- Kaput ----
-  {
+  // ---- Kaput (motosiklette kaput yok) ----
+  if (body !== "motor") {
     const idx = cfg.hoodIdx;
     const pts = idx.map((i) => cfg.profile[i]);
     const hinge = pts[0];
@@ -640,8 +646,8 @@ export function buildCarWireframe(body: BodyType): CarWireframe {
     }
   }
 
-  // ---- Bagaj / bagaj kapağı ----
-  {
+  // ---- Bagaj / bagaj kapağı (motosiklette bagaj kapağı yok) ----
+  if (body !== "motor") {
     const idx = cfg.tailIdx;
     const pts = idx.map((i) => cfg.profile[i]);
     const hinge = pts[0];

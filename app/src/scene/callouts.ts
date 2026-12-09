@@ -42,6 +42,7 @@ export class Callouts {
     camera: THREE.Camera,
     defs: ReadonlyArray<RegionDef>,
     modes: ReadonlyMap<RegionId, RegionMode>,
+    yOffsets?: ReadonlyMap<RegionId, number>,
   ): void {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -58,7 +59,9 @@ export class Callouts {
       }
       if (mode === "off") continue;
 
-      this.v.copy(def.anchor).project(camera);
+      this.v.copy(def.anchor);
+      this.v.y += yOffsets?.get(def.id) ?? 0;
+      this.v.project(camera);
       if (this.v.z > 1) continue; // kameranın arkasında
       const sx = ((this.v.x + 1) / 2) * w;
       const sy = ((1 - this.v.y) / 2) * h;

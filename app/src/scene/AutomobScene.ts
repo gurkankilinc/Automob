@@ -139,13 +139,20 @@ export class AutomobScene {
   private hudCardEl: HTMLElement | null = null;
   private driveInAnim = { active: true, startTime: 0, duration: 2400, startX: -12.0 };
   private skidMesh: LineSegments2 | null = null;
+  private currentWheelR = 0.34;
+  private isRearEngine = false;
+  private lastFrameTime = 0;
+  private lastPanelStates: Record<string, { state: string }> = {};
+  private readonly canEdit: boolean;
 
   constructor(
     private container: HTMLElement,
     glCanvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement,
     body: BodyType,
+    opts?: { canEdit?: boolean },
   ) {
+    this.canEdit = opts?.canEdit ?? true;
     this.renderer = new THREE.WebGLRenderer({
       canvas: glCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true,
     });
@@ -206,7 +213,7 @@ export class AutomobScene {
 
     this.callouts = new Callouts(container, overlayCanvas);
     this.initHudCard();
-    this.buildCar(body);
+    this.buildCar(body, true);
 
     glCanvas.addEventListener("pointerdown", (e) => {
       this.downAt = { x: e.clientX, y: e.clientY };
@@ -241,7 +248,7 @@ export class AutomobScene {
         <div class="inspect-status-pill ok">● SAĞLIKLI</div>
         <div class="inspect-hud-body">Sistem teşhisi yapılıyor...</div>
         <div class="inspect-hud-actions">
-          <button class="btn-cat" type="button">🛒 KATALOĞU AÇ</button>
+          ${this.canEdit ? '<button class="btn-cat" type="button">🛒 KATALOĞU AÇ</button>' : ""}
           <button class="btn-drop" type="button">⬇ YERİNE İNDİR</button>
         </div>
       `;
@@ -254,7 +261,7 @@ export class AutomobScene {
         this.inspectRegion(null);
       });
       card.querySelector(".btn-cat")?.addEventListener("click", () => {
-        if (this.activeInspectRegion) {
+        if (this.canEdit && this.activeInspectRegion) {
           openCatalog(this.activeInspectRegion);
         }
       });
@@ -267,7 +274,11 @@ export class AutomobScene {
       this.activeInspectRegion = null;
     } else {
       this.activeInspectRegion = id;
-      if (id === "motor") this.setPartOpen("hood", true);
+      if (id === "motor") {
+        const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
+        this.setPartOpen(engineCover, true);
+        this.onPartToggled?.(engineCover, true);
+      }
     }
     if (this.onInspectRegionChanged) this.onInspectRegionChanged(this.activeInspectRegion);
     this.updateHudCard();
@@ -320,6 +331,7 @@ export class AutomobScene {
   private panelMeshes = new Map<string, THREE.Mesh>();
 
   public setPanelStateColors(panelStates: Record<string, { state: string }>): void {
+    this.lastPanelStates = panelStates;
     const COLOR_MAP: Record<string, number> = {
       degisen: 0xEF4444,     // Kırmızı
       boyali: 0xD2B48C,      // Hafif Açık Kahverengi (Tan / Light Brown)
@@ -355,17 +367,22 @@ export class AutomobScene {
       m.opacity = 0.85;
       m.needsUpdate = true;
     }
+    if (this.activeInspectRegion === id) this.updateHudCard();
   }
 
   setBodyType(body: BodyType): void {
     const savedModes = new Map(this.modes);
     const savedOpen = new Map<OpenablePart, boolean>();
     for (const [id, rt] of this.partsRt) savedOpen.set(id, rt.open);
+    this.activeInspectRegion = null;
+    this.updateHudCard();
+    this.onInspectRegionChanged?.(null);
     this.disposeCar();
-    this.buildCar(body);
+    this.buildCar(body, false);
     for (const [id, m] of savedModes) this.setRegionMode(id, m);
     for (const [zone, color] of this.paintColors) this.applyPaintColor(zone, color);
     for (const [id, open] of savedOpen) if (open) this.setPartOpen(id, true);
+    this.setPanelStateColors(this.lastPanelStates);
     this.lastInteract = performance.now();
   }
 
@@ -379,6 +396,10 @@ export class AutomobScene {
 
   listParts(): PartDef[] {
     return [...this.partsRt.values()].map((rt) => rt.def);
+  }
+
+  hasPart(id: OpenablePart): boolean {
+    return this.partsRt.has(id);
   }
 
   isPartOpen(id: OpenablePart): boolean {
@@ -409,7 +430,10 @@ export class AutomobScene {
 
   setView(name: ViewName): void {
     const v = VIEWS[name];
-    if (v.openHood) this.setPartOpen("hood", true);
+    if (v.openHood) {
+      const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
+      this.setPartOpen(engineCover, true);
+    }
     this.startTween(v);
   }
 
@@ -417,8 +441,11 @@ export class AutomobScene {
   flyToRegion(id: RegionId): void {
     const def = this.defs.find((d) => d.id === id);
     if (!def) return;
-    // Motor bölgesi kaput altında — oraya uçarken kaputu da aç ki içi görünsün.
-    if (id === "motor") this.setPartOpen("hood", true);
+    // Motor bölgesi kapak altında — oraya uçarken kapağı da aç ki içi görünsün.
+    if (id === "motor") {
+      const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
+      this.setPartOpen(engineCover, true);
+    }
     this.startTween({ azimuth: def.view.azimuth, polar: def.view.polar, target: "car" });
   }
 
@@ -496,11 +523,7 @@ export class AutomobScene {
     this.camera.lookAt(this.target);
   }
 
-  private makeLines(
-    positions: number[], color: number, widthPx: number, opacity: number, dashed: boolean,
-  ): { obj: LineSegments2; mat: LineMaterial } {
-    const geo = new LineSegmentsGeometry();
-    geo.setPositions(positions.length > 0 ? positions : [0, 0, 0, 0, 0, 0]);
+  private makeLineMaterial(color: number, widthPx: number, opacity: number, dashed: boolean): LineMaterial {
     const mat = new LineMaterial({ color, linewidth: widthPx, transparent: true, opacity, dashed });
     if (dashed) {
       mat.dashSize = 0.09;
@@ -508,21 +531,32 @@ export class AutomobScene {
     }
     mat.resolution.set(this.container.clientWidth || 1, this.container.clientHeight || 1);
     this.carMaterials.push(mat);
+    return mat;
+  }
+
+  private makeLines(
+    positions: number[], color: number, widthPx: number, opacity: number, dashed: boolean,
+  ): { obj: LineSegments2; mat: LineMaterial } {
+    const geo = new LineSegmentsGeometry();
+    geo.setPositions(positions.length > 0 ? positions : [0, 0, 0, 0, 0, 0]);
+    const mat = this.makeLineMaterial(color, widthPx, opacity, dashed);
     const obj = new LineSegments2(geo, mat);
     obj.computeLineDistances();
     obj.visible = positions.length > 0;
     return { obj, mat };
   }
 
-  private buildCar(body: BodyType): void {
+  private buildCar(body: BodyType, animateDriveIn = false): void {
     const car = buildCarWireframe(body);
     this.defs = getRegionDefs(car.cfg);
+    this.currentWheelR = car.cfg.wheelR;
+    this.isRearEngine = car.cfg.engine.x0 < 0;
     const group = new THREE.Group();
 
     this.compGroups.clear();
     this.wheelMeshGroups = [];
     this.driveInAnim = {
-      active: !this.reduced,
+      active: animateDriveIn && !this.reduced,
       startTime: performance.now(),
       duration: 2400,
       startX: -12.0,
@@ -584,6 +618,7 @@ export class AutomobScene {
     this.partsRt.clear();
     this.partHits = [];
     for (const def of Object.values(car.parts)) {
+      if (!def) continue;
       const pg = new THREE.Group();
       pg.position.set(def.pivot[0], def.pivot[1], def.pivot[2]);
       const color = this.paintColors.get(def.paintZone) ?? PALETTE.schema;
@@ -612,10 +647,8 @@ export class AutomobScene {
     for (const def of this.defs) {
       const positions = car.regions[def.id];
       const normal = this.makeLines(positions, PALETTE.schema, 1.4, 0.55, false);
-      const done = this.makeLines(positions, MODE_COLOR.done, 2.4, 0.95, false);
-      const suggest = this.makeLines(positions, MODE_COLOR.suggest, 2.4, 0.95, true);
-      done.obj.visible = false;
-      suggest.obj.visible = false;
+      const doneMat = this.makeLineMaterial(MODE_COLOR.done, 2.4, 0.95, false);
+      const suggestMat = this.makeLineMaterial(MODE_COLOR.suggest, 2.4, 0.95, true);
 
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -651,8 +684,8 @@ export class AutomobScene {
         def,
         lines: normal.obj,
         normalMat: normal.mat,
-        doneMat: done.mat,
-        suggestMat: suggest.mat,
+        doneMat,
+        suggestMat,
         glow,
         hitMeshes,
       });
@@ -797,27 +830,32 @@ export class AutomobScene {
       seatGroup.add(seatMesh, tankMesh);
       group.add(seatGroup);
     } else {
+      const cabOffset =
+        body === "otobus" || body === "tir" || body === "kamyon"
+          ? Math.max(...cfg.window.map((p) => p[0])) - 0.93
+          : 0;
+
       // Vites
       const bootGeo = new THREE.ConeGeometry(0.075, 0.06, 6);
       const bootMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
       const bootMesh = new THREE.Mesh(bootGeo, bootMat);
-      bootMesh.position.set(0.58, cfg.sillY + 0.07 + L, 0);
+      bootMesh.position.set(0.58 + cabOffset, cfg.sillY + 0.07 + L, 0);
 
       const leverGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.18, 12);
       const leverMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.1 });
       const leverMesh = new THREE.Mesh(leverGeo, leverMat);
-      leverMesh.position.set(0.56, cfg.sillY + 0.16 + L, 0);
+      leverMesh.position.set(0.56 + cabOffset, cfg.sillY + 0.16 + L, 0);
       leverMesh.rotation.z = -0.15;
 
       const knobGeo = new THREE.SphereGeometry(0.042, 16, 16);
       const knobMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 });
       const knobMesh = new THREE.Mesh(knobGeo, knobMat);
-      knobMesh.position.set(0.545, cfg.sillY + 0.245 + L, 0);
+      knobMesh.position.set(0.545 + cabOffset, cfg.sillY + 0.245 + L, 0);
       group.add(bootMesh, leverMesh, knobMesh);
 
       // Direksiyon
       const wheelGroup = new THREE.Group();
-      wheelGroup.position.set(0.72, 0.88 + L, -0.34);
+      wheelGroup.position.set(0.72 + cabOffset, 0.88 + L, -0.34);
       wheelGroup.rotation.z = -0.42;
 
       const rimGeo = new THREE.TorusGeometry(0.135, 0.018, 12, 24);
@@ -870,7 +908,7 @@ export class AutomobScene {
       }
 
       // Torpido
-      const dashX = 0.98;
+      const dashX = 0.98 + cabOffset;
       const dashGeo = new THREE.BoxGeometry(0.24, 0.28, (cfg.bodyHalfW - 0.1) * 2);
       const dashMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
       const dashMesh = new THREE.Mesh(dashGeo, dashMat);
@@ -932,62 +970,74 @@ export class AutomobScene {
       brakeGroup.add(dGroup);
     }
 
-    // 10. KAPORTA HACMİ (Solid Volumetric Panels)
+    // 10. KAPORTA HACMİ (Solid Volumetric Panels — motosiklette kaporta paneli yok)
     this.panelMeshes.clear();
-    const makePanelMesh = (id: string, geo: THREE.BufferGeometry, parent: THREE.Group, pos?: [number, number, number]) => {
+    if (body === "motor") return;
+
+    const makePanelMesh = (
+      id: string, geo: THREE.BufferGeometry, parent: THREE.Group, pos?: [number, number, number], rotZ = 0,
+    ) => {
       const mat = new THREE.MeshStandardMaterial({
         color: 0x475569, metalness: 0.35, roughness: 0.3, transparent: true, opacity: 0.65,
       });
       const mesh = new THREE.Mesh(geo, mat);
       if (pos) mesh.position.set(pos[0], pos[1], pos[2]);
+      if (rotZ !== 0) mesh.rotation.z = rotZ;
       parent.add(mesh);
       this.panelMeshes.set(id, mesh);
     };
 
     const hoodDef = this.partsRt.get("hood");
     if (hoodDef) {
-      const hx0 = cfg.profile[cfg.hoodIdx[0]][0];
-      const hx1 = cfg.profile[cfg.hoodIdx[cfg.hoodIdx.length - 1]][0];
+      const p0 = cfg.profile[cfg.hoodIdx[0]];
+      const p1 = cfg.profile[cfg.hoodIdx[cfg.hoodIdx.length - 1]];
+      const dx = p1[0] - p0[0];
+      const dy = p1[1] - p0[1];
+      const len = Math.hypot(dx, dy);
       const hW = cfg.bodyHalfW * 0.82;
-      const hGeo = new THREE.BoxGeometry(Math.abs(hx1 - hx0), 0.05, hW * 2);
-      makePanelMesh("kaput", hGeo, hoodDef.group, [0, 0, 0]);
+      const hGeo = new THREE.BoxGeometry(len, 0.04, hW * 2);
+      makePanelMesh("kaput", hGeo, hoodDef.group, [dx / 2, dy / 2 + 0.01, 0], Math.atan2(dy, dx));
     }
 
     const trunkDef = this.partsRt.get("trunk");
     if (trunkDef) {
-      const tx0 = cfg.profile[cfg.tailIdx[0]][0];
-      const tx1 = cfg.profile[cfg.tailIdx[cfg.tailIdx.length - 1]][0];
+      const p0 = cfg.profile[cfg.tailIdx[0]];
+      const p1 = cfg.profile[cfg.tailIdx[cfg.tailIdx.length - 1]];
+      const dx = p1[0] - p0[0];
+      const dy = p1[1] - p0[1];
+      const len = Math.hypot(dx, dy);
       const tW = cfg.bodyHalfW * 0.84;
-      const tGeo = new THREE.BoxGeometry(Math.abs(tx1 - tx0), 0.05, tW * 2);
-      makePanelMesh("bagaj", tGeo, trunkDef.group, [0, 0, 0]);
+      const tGeo = new THREE.BoxGeometry(len, 0.04, tW * 2);
+      makePanelMesh("bagaj", tGeo, trunkDef.group, [dx / 2, dy / 2 + 0.01, 0], Math.atan2(p0[1] - p1[1], p0[0] - p1[0]));
     }
 
     const winXMax = Math.max(...cfg.window.map((p) => p[0]));
     const frontDoorLen = Math.abs(cfg.doorSeams[0] - winXMax);
     const rearDoorLen = Math.abs(cfg.doorSeams[1] - cfg.doorSeams[0]);
+    const doorH = cfg.beltY - (cfg.sillY + 0.03);
 
     const doorFL = this.partsRt.get("doorFL");
     if (doorFL && frontDoorLen > 0.1) {
-      const dGeo = new THREE.BoxGeometry(frontDoorLen, (cfg.beltY - cfg.sillY), 0.05);
-      makePanelMesh("sol-on-kapi", dGeo, doorFL.group, [frontDoorLen / 2, (cfg.beltY - cfg.sillY) / 2, 0]);
+      const dGeo = new THREE.BoxGeometry(frontDoorLen, doorH, 0.05);
+      makePanelMesh("sol-on-kapi", dGeo, doorFL.group, [doorFL.def.hit.center[0], doorH / 2, 0]);
     }
 
     const doorFR = this.partsRt.get("doorFR");
     if (doorFR && frontDoorLen > 0.1) {
-      const dGeo = new THREE.BoxGeometry(frontDoorLen, (cfg.beltY - cfg.sillY), 0.05);
-      makePanelMesh("sag-on-kapi", dGeo, doorFR.group, [frontDoorLen / 2, (cfg.beltY - cfg.sillY) / 2, 0]);
+      const dGeo = new THREE.BoxGeometry(frontDoorLen, doorH, 0.05);
+      makePanelMesh("sag-on-kapi", dGeo, doorFR.group, [doorFR.def.hit.center[0], doorH / 2, 0]);
     }
 
     const doorRL = this.partsRt.get("doorRL");
     if (doorRL && rearDoorLen > 0.35) {
-      const dGeo = new THREE.BoxGeometry(rearDoorLen, (cfg.beltY - cfg.sillY), 0.05);
-      makePanelMesh("sol-arka-kapi", dGeo, doorRL.group, [rearDoorLen / 2, (cfg.beltY - cfg.sillY) / 2, 0]);
+      const dGeo = new THREE.BoxGeometry(rearDoorLen, doorH, 0.05);
+      makePanelMesh("sol-arka-kapi", dGeo, doorRL.group, [doorRL.def.hit.center[0], doorH / 2, 0]);
     }
 
     const doorRR = this.partsRt.get("doorRR");
     if (doorRR && rearDoorLen > 0.35) {
-      const dGeo = new THREE.BoxGeometry(rearDoorLen, (cfg.beltY - cfg.sillY), 0.05);
-      makePanelMesh("sag-arka-kapi", dGeo, doorRR.group, [rearDoorLen / 2, (cfg.beltY - cfg.sillY) / 2, 0]);
+      const dGeo = new THREE.BoxGeometry(rearDoorLen, doorH, 0.05);
+      makePanelMesh("sag-arka-kapi", dGeo, doorRR.group, [doorRR.def.hit.center[0], doorH / 2, 0]);
     }
 
     const roofWinMaxY = Math.max(...cfg.window.map((p) => p[1])) + 0.02;
@@ -998,11 +1048,13 @@ export class AutomobScene {
     const roofGeo = new THREE.BoxGeometry(roofLenX, 0.04, cfg.glassZ * 2);
     makePanelMesh("tavan", roofGeo, group, [roofCenterX, roofWinMaxY, 0]);
 
+    const noseX = cfg.profile[cfg.profile.length - 1][0];
+    const rearX = cfg.profile[0][0];
     const frontBumperGeo = new THREE.BoxGeometry(0.3, 0.4, cfg.bodyHalfW * 2);
-    makePanelMesh("on-tampon", frontBumperGeo, group, [cfg.frontX + 0.5, cfg.sillY + 0.15, 0]);
+    makePanelMesh("on-tampon", frontBumperGeo, group, [noseX - 0.15, cfg.sillY + 0.15, 0]);
 
     const rearBumperGeo = new THREE.BoxGeometry(0.3, 0.4, cfg.bodyHalfW * 2);
-    makePanelMesh("arka-tampon", rearBumperGeo, group, [cfg.rearX - 0.5, cfg.sillY + 0.15, 0]);
+    makePanelMesh("arka-tampon", rearBumperGeo, group, [rearX + 0.15, cfg.sillY + 0.15, 0]);
 
     const fenderFrontGeo = new THREE.BoxGeometry(0.6, 0.45, 0.06);
     makePanelMesh("sol-on-camurluk", fenderFrontGeo, group, [cfg.frontX, cfg.sillY + 0.25, -cfg.bodyHalfW]);
@@ -1055,7 +1107,6 @@ export class AutomobScene {
     if (regionHit) {
       const rId = regionHit.object.userData.region as RegionId;
       this.inspectRegion(rId);
-      this.onRegionClicked?.(rId);
     }
   }
 
@@ -1073,6 +1124,9 @@ export class AutomobScene {
   }
 
   private frame(t: number): void {
+    const dt = this.lastFrameTime > 0 ? Math.min((t - this.lastFrameTime) / 1000, 0.05) : 1 / 60;
+    this.lastFrameTime = t;
+
     if (this.tween) {
       const k = Math.min(1, (t - this.tween.t0) / this.tween.dur);
       const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
@@ -1101,7 +1155,7 @@ export class AutomobScene {
         this.carGroup.position.x = currX;
 
         for (const wg of this.wheelMeshGroups) {
-          wg.rotateY(deltaX * 2.2);
+          wg.rotateY(-deltaX / Math.max(this.currentWheelR, 0.1));
         }
 
         if (this.skidMesh && elapsed > 0.35) {
@@ -1115,29 +1169,35 @@ export class AutomobScene {
     }
 
     // 2. Yükselen 3B parça inceleme animasyonu (Full 360° Continuous In-Place Rotation)
+    const smooth = 1 - Math.exp(-7.5 * dt);
+    const yOffsets = new Map<RegionId, number>();
     for (const [rId, cGroup] of this.compGroups) {
       const isTarget = this.activeInspectRegion === rId;
       const def = this.defs.find((d) => d.id === rId);
       const anchorY = def ? def.anchor.y : 0;
       const targetY = isTarget ? anchorY + 1.8 : anchorY;
 
-      // Smooth Y elevation
-      cGroup.position.y += (targetY - cGroup.position.y) * 0.12;
+      cGroup.position.y += (targetY - cGroup.position.y) * smooth;
+      yOffsets.set(rId, cGroup.position.y - anchorY);
 
       if (isTarget) {
-        // Tam 360 derece yerinde (in-place) kesintisiz sonsuz dönüş!
-        cGroup.rotation.y += 0.014;
+        cGroup.rotation.y += 0.85 * dt;
       } else {
-        // Yerine inince açıyı yumuşakça varsayılana getir
-        cGroup.rotation.y += (0 - cGroup.rotation.y) * 0.12;
+        // Birikmiş turları geri sarmadan en kısa yönden 0'a dön
+        const twoPi = Math.PI * 2;
+        let rot = cGroup.rotation.y % twoPi;
+        if (rot > Math.PI) rot -= twoPi;
+        if (rot < -Math.PI) rot += twoPi;
+        cGroup.rotation.y = rot + (0 - rot) * smooth;
       }
     }
 
     // Açılır parçaların menteşe animasyonu
+    const partSmooth = 1 - Math.exp(-9 * dt);
     for (const rt of this.partsRt.values()) {
       const goal = rt.open ? 1 : 0;
       if (Math.abs(rt.k - goal) > 0.0015) {
-        rt.k += (goal - rt.k) * (this.reduced ? 1 : 0.14);
+        rt.k += (goal - rt.k) * (this.reduced ? 1 : partSmooth);
         if (Math.abs(rt.k - goal) <= 0.0015) rt.k = goal;
         const s = rt.k * rt.k * (3 - 2 * rt.k); // smoothstep
         rt.group.setRotationFromAxisAngle(rt.axis, rt.def.maxAngle * s);
@@ -1157,6 +1217,6 @@ export class AutomobScene {
     }
 
     this.renderer.render(this.scene, this.camera);
-    this.callouts.update(this.camera, this.defs, this.modes);
+    this.callouts.update(this.camera, this.defs, this.modes, yOffsets);
   }
 }
