@@ -93,14 +93,15 @@ class ApiP0P1Test {
         }
         assertEquals(HttpStatusCode.BadRequest, badRegion.status)
 
-        // Mevcut km 84_500 iken 50_000 ile kayıt açılırsa araç km'si geriye sarılmamalı
+        // Mevcut km 84_500 iken 50_000 ile kayıt açılırsa araç km'si ve kayıt km'si geriye sarılmamalı
         val lowKmRec = client.post("/api/vehicles/34ABC123/records") {
             header(HttpHeaders.Authorization, "Bearer $token")
             contentType(ContentType.Application.Json)
-            setBody("""{"km":50000,"items":[{"region":"motor","title":"Buji seti (4)","price":900,"photos":["blob:http://localhost/123","/uploads/ok.png"]}]}""")
+            setBody("""{"km":50000,"items":[{"region":"motor","title":"Motor yağı + 3 filtre","price":2450,"photos":["blob:http://localhost/123","/uploads/ok.png"]}]}""")
         }
         assertEquals(HttpStatusCode.Created, lowKmRec.status)
         val created = json.decodeFromString<ServiceRecord>(lowKmRec.bodyAsText())
+        assertEquals(84_500, created.km)
         assertEquals(listOf("/uploads/ok.png"), created.items.first().photos)
 
         val vehRes = client.get("/api/vehicles/34ABC123") {
@@ -108,6 +109,14 @@ class ApiP0P1Test {
         }
         val veh = json.decodeFromString<Vehicle>(vehRes.bodyAsText())
         assertEquals(84_500, veh.km)
+
+        val remRes = client.get("/api/vehicles/34ABC123/reminders") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.OK, remRes.status)
+        val reminders = json.decodeFromString<List<Reminder>>(remRes.bodyAsText())
+        val oilReminder = reminders.first { it.id == "yag-filtre" }
+        assertEquals(ReminderStatus.GUNCEL, oilReminder.status)
     }
 
     @Test

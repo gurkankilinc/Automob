@@ -346,11 +346,12 @@ object Repository {
         val key = norm(plate)
         val current = Vehicles.select { Vehicles.plate eq key }.firstOrNull() ?: return@transaction null
 
+        val effectiveKm = req.km.coerceAtLeast(current[Vehicles.km])
         val today = LocalDate.now()
         val recId = ServiceRecords.insert {
             it[vehiclePlate] = key
             it[dateIso] = today.toString()
-            it[km] = req.km
+            it[km] = effectiveKm
         } get ServiceRecords.id
 
         val sanitizedItems = req.items.map { item ->
@@ -365,12 +366,11 @@ object Repository {
             }
             item.copy(title = cleanTitle, photos = cleanPhotos)
         }
-        val nextKm = req.km.coerceAtLeast(current[Vehicles.km])
-        if (nextKm != current[Vehicles.km]) {
-            Vehicles.update({ Vehicles.plate eq key }) { it[km] = nextKm }
+        if (effectiveKm != current[Vehicles.km]) {
+            Vehicles.update({ Vehicles.plate eq key }) { it[km] = effectiveKm }
         }
 
-        ServiceRecord(id = recId, dateIso = today.toString(), km = req.km, items = sanitizedItems)
+        ServiceRecord(id = recId, dateIso = today.toString(), km = effectiveKm, items = sanitizedItems)
     }
 
     /**
@@ -384,10 +384,10 @@ object Repository {
 
         return MAINTENANCE_RULES.map { rule ->
             val kw = rule.matchKeyword.lowercase(TR_LOCALE)
-            val match = recs.firstNotNullOfOrNull { rec ->
-                rec.items.firstOrNull { it.title.lowercase(TR_LOCALE).contains(kw) }
-                    ?.let { rec to it }
-            }
+            val match = recs
+                .filter { rec -> rec.items.any { it.title.lowercase(TR_LOCALE).contains(kw) } }
+                .maxWithOrNull(compareBy<ServiceRecord> { it.dateIso }.thenBy { it.km }.thenBy { it.id })
+                ?.let { rec -> rec to rec.items.first { it.title.lowercase(TR_LOCALE).contains(kw) } }
             if (match == null) {
                 return@map Reminder(
                     id = rule.id, title = rule.title, region = rule.region,
