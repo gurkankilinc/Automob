@@ -16,6 +16,7 @@ import io.ktor.server.plugins.defaultheaders.*
 import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.response.*
 import kotlinx.serialization.json.Json
+import java.io.File
 
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
@@ -23,7 +24,14 @@ fun main() {
 }
 
 fun Application.module() {
-    DatabaseFactory.init()
+    configureApp()
+}
+
+fun Application.configureApp(
+    dbPath: String = "automob.db",
+    uploadsDir: File = File("uploads"),
+) {
+    DatabaseFactory.init(dbPath)
     install(ContentNegotiation) {
         json(Json {
             prettyPrint = true
@@ -32,14 +40,24 @@ fun Application.module() {
         })
     }
     install(CallLogging)
-    install(DefaultHeaders)
+    install(DefaultHeaders) {
+        header("X-Content-Type-Options", "nosniff")
+    }
     install(CORS) {
         allowHost("localhost:5173")
         allowHost("127.0.0.1:5173")
+        allowHost("localhost:4173")
+        allowHost("127.0.0.1:4173")
+        System.getenv("CORS_ALLOWED_ORIGINS")
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.forEach { allowHost(it, schemes = listOf("http", "https")) }
         allowMethod(HttpMethod.Get)
         allowMethod(HttpMethod.Post)
         allowMethod(HttpMethod.Put)
         allowMethod(HttpMethod.Patch)
+        allowMethod(HttpMethod.Delete)
         allowMethod(HttpMethod.Options)
         allowHeader(HttpHeaders.ContentType)
         allowHeader(HttpHeaders.Authorization)
@@ -54,7 +72,9 @@ fun Application.module() {
                     .build(),
             )
             validate { credential ->
-                if (credential.payload.getClaim("email").asString() != null) JWTPrincipal(credential.payload) else null
+                val email = credential.payload.getClaim("email").asString()
+                val role = AuthConfig.parseUserRole(credential.payload.getClaim("role").asString())
+                if (email != null && role != null) JWTPrincipal(credential.payload) else null
             }
             challenge { _, _ ->
                 call.respond(HttpStatusCode.Unauthorized, ApiError("Giriş gerekli."))
@@ -67,9 +87,10 @@ fun Application.module() {
             call.respond(HttpStatusCode.BadRequest, ApiError(cause.message ?: "Geçersiz istek"))
         }
         exception<Throwable> { call, cause ->
-            call.respond(HttpStatusCode.InternalServerError, ApiError(cause.message ?: "Sunucu hatası"))
+            call.application.environment.log.error("Unhandled exception", cause)
+            call.respond(HttpStatusCode.InternalServerError, ApiError("Beklenmeyen sunucu hatası."))
         }
     }
     configureAuthRouting()
-    configureRouting()
+    configureRouting(uploadsDir)
 }

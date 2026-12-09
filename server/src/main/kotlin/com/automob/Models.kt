@@ -93,6 +93,14 @@ data class Suggestion(
 )
 
 @Serializable
+data class CreateSuggestionRequest(
+    val region: String,
+    val title: String,
+    val price: Int,
+    val note: String? = null,
+)
+
+@Serializable
 data class CreateRecordRequest(
     val km: Int,
     val items: List<RecordItem>,

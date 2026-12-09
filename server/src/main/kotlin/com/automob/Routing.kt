@@ -17,9 +17,45 @@ import java.util.UUID
 data class HealthResponse(val status: String, val service: String)
 
 private const val MAX_UPLOAD_BYTES = 8L * 1024 * 1024 // 8 MB — basit bir sınır, prod-hardened değil
+private val ALLOWED_IMAGE_MIME = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
-fun Application.configureRouting() {
-    val uploadsDir = File("uploads").apply { mkdirs() }
+private fun detectRasterImageExt(header: ByteArray, len: Int): String? {
+    if (len >= 3 &&
+        header[0] == 0xFF.toByte() &&
+        header[1] == 0xD8.toByte() &&
+        header[2] == 0xFF.toByte()
+    ) {
+        return "jpg"
+    }
+    if (len >= 8 &&
+        header[0] == 0x89.toByte() &&
+        header[1] == 0x50.toByte() &&
+        header[2] == 0x4E.toByte() &&
+        header[3] == 0x47.toByte() &&
+        header[4] == 0x0D.toByte() &&
+        header[5] == 0x0A.toByte() &&
+        header[6] == 0x1A.toByte() &&
+        header[7] == 0x0A.toByte()
+    ) {
+        return "png"
+    }
+    if (len >= 12 &&
+        header[0] == 0x52.toByte() &&
+        header[1] == 0x49.toByte() &&
+        header[2] == 0x46.toByte() &&
+        header[3] == 0x46.toByte() &&
+        header[8] == 0x57.toByte() &&
+        header[9] == 0x45.toByte() &&
+        header[10] == 0x42.toByte() &&
+        header[11] == 0x50.toByte()
+    ) {
+        return "webp"
+    }
+    return null
+}
+
+fun Application.configureRouting(uploadsDir: File = File("uploads")) {
+    uploadsDir.mkdirs()
 
     routing {
         get("/api/health") {
@@ -37,6 +73,18 @@ fun Application.configureRouting() {
         staticFiles("/uploads", uploadsDir)
 
         authenticate("auth-jwt") {
+            get("/api/my/vehicles") {
+                val principal = call.principal<JWTPrincipal>()!!
+                val role = AuthConfig.parseUserRole(principal.payload.getClaim("role").asString())
+                    ?: return@get call.respond(HttpStatusCode.Forbidden, ApiError("Geçersiz kullanıcı rolü."))
+                val email = principal.payload.getClaim("email").asString().orEmpty()
+                val vehicles = when (role) {
+                    UserRole.MUSTERI -> Repository.vehiclesByOwnerEmail(email)
+                    UserRole.ISLETME -> Repository.allVehicles()
+                }
+                call.respond(vehicles)
+            }
+
             get("/api/customers") {
                 if (!call.requireIsletme()) return@get
                 val q = call.request.queryParameters["q"]
@@ -63,18 +111,59 @@ fun Application.configureRouting() {
                 get("/records") {
                     val plate = call.parameters["plate"]!!
                     if (!call.vehicleAccess(plate, write = false)) return@get
+                    if (Repository.vehicle(plate) == null) {
+                        return@get call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
+                    }
                     call.respond(Repository.records(plate))
                 }
 
                 get("/suggestions") {
                     val plate = call.parameters["plate"]!!
                     if (!call.vehicleAccess(plate, write = false)) return@get
+                    if (Repository.vehicle(plate) == null) {
+                        return@get call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
+                    }
                     call.respond(Repository.suggestions(plate))
+                }
+
+                post("/suggestions") {
+                    val plate = call.parameters["plate"]!!
+                    if (!call.vehicleAccess(plate, write = true)) return@post
+                    val req = call.receive<CreateSuggestionRequest>()
+                    if (req.region !in Repository.catalog.regions.keys) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz bölge: ${req.region}"))
+                    }
+                    if (req.title.isBlank() || req.title.trim().length > 160) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz öneri başlığı."))
+                    }
+                    if (req.price < 0) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("Fiyat negatif olamaz."))
+                    }
+                    val created = Repository.createSuggestion(plate, req)
+                        ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
+                    call.respond(HttpStatusCode.Created, created)
+                }
+
+                delete("/suggestions/{id}") {
+                    val plate = call.parameters["plate"]!!
+                    if (!call.vehicleAccess(plate, write = true)) return@delete
+                    val id = call.parameters["id"]?.toIntOrNull()
+                        ?: return@delete call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz öneri ID."))
+                    if (Repository.vehicle(plate) == null) {
+                        return@delete call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
+                    }
+                    if (!Repository.deleteSuggestion(plate, id)) {
+                        return@delete call.respond(HttpStatusCode.NotFound, ApiError("Öneri bulunamadı: $id"))
+                    }
+                    call.respond(HttpStatusCode.NoContent)
                 }
 
                 get("/reminders") {
                     val plate = call.parameters["plate"]!!
                     if (!call.vehicleAccess(plate, write = false)) return@get
+                    if (Repository.vehicle(plate) == null) {
+                        return@get call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
+                    }
                     call.respond(Repository.reminders(plate))
                 }
 
@@ -99,6 +188,24 @@ fun Application.configureRouting() {
                     val plate = call.parameters["plate"]!!
                     if (!call.vehicleAccess(plate, write = true)) return@post
                     val req = call.receive<CreateRecordRequest>()
+                    if (req.km !in 0..5_000_000) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz km değeri."))
+                    }
+                    if (req.items.isEmpty()) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("En az bir işlem kalemi gerekli."))
+                    }
+                    for (item in req.items) {
+                        val trimmedTitle = item.title.trim()
+                        if (trimmedTitle.isEmpty() || trimmedTitle.length > 160) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz kalem başlığı."))
+                        }
+                        if (item.price != null && item.price < 0) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ApiError("Kalem fiyatı negatif olamaz."))
+                        }
+                        if (item.region != null && item.region !in Repository.catalog.regions.keys) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz bölge: ${item.region}"))
+                        }
+                    }
                     val record = Repository.createRecord(plate, req)
                         ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
                     call.respond(HttpStatusCode.Created, record)
@@ -107,6 +214,9 @@ fun Application.configureRouting() {
                 get("/panels") {
                     val plate = call.parameters["plate"]!!
                     if (!call.vehicleAccess(plate, write = false)) return@get
+                    if (Repository.vehicle(plate) == null) {
+                        return@get call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
+                    }
                     call.respond(Repository.panels(plate))
                 }
 
@@ -129,7 +239,7 @@ fun Application.configureRouting() {
 
             post("/api/uploads") {
                 val principal = call.principal<JWTPrincipal>()!!
-                if (principal.payload.getClaim("role").asString() != "isletme") {
+                if (AuthConfig.parseUserRole(principal.payload.getClaim("role").asString()) != UserRole.ISLETME) {
                     return@post call.respond(
                         HttpStatusCode.Forbidden,
                         ApiError("Yalnızca işletme kullanıcıları fotoğraf yükleyebilir."),
@@ -137,36 +247,70 @@ fun Application.configureRouting() {
                 }
 
                 val urls = mutableListOf<String>()
+                val createdFiles = mutableListOf<File>()
                 var tooLarge = false
+                var invalidFile = false
                 val multipart = call.receiveMultipart()
                 multipart.forEachPart { part ->
-                    if (part is PartData.FileItem && !tooLarge) {
-                        if (part.contentType?.contentType == "image") {
-                            val ext = File(part.originalFileName ?: "photo.jpg").extension
-                                .lowercase().filter { it.isLetterOrDigit() }.ifBlank { "jpg" }
-                            val name = "${UUID.randomUUID()}.$ext"
-                            val file = File(uploadsDir, name)
-                            var written = 0L
+                    if (part is PartData.FileItem && !tooLarge && !invalidFile) {
+                        val mime = part.contentType?.withoutParameters()?.toString()?.lowercase()
+                        if (mime !in ALLOWED_IMAGE_MIME) {
+                            invalidFile = true
+                        } else {
+                            var targetFile: File? = null
+                            var written: Long
                             part.streamProvider().use { input ->
-                                file.outputStream().use { output ->
-                                    val buf = ByteArray(8192)
-                                    while (true) {
-                                        val n = input.read(buf)
-                                        if (n < 0) break
-                                        written += n
-                                        if (written > MAX_UPLOAD_BYTES) { tooLarge = true; break }
-                                        output.write(buf, 0, n)
+                                val headBuf = ByteArray(12)
+                                var headLen = 0
+                                while (headLen < headBuf.size) {
+                                    val r = input.read(headBuf, headLen, headBuf.size - headLen)
+                                    if (r < 0) break
+                                    headLen += r
+                                }
+                                val ext = detectRasterImageExt(headBuf, headLen)
+                                if (ext == null) {
+                                    invalidFile = true
+                                } else {
+                                    val name = "${UUID.randomUUID()}.$ext"
+                                    val file = File(uploadsDir, name)
+                                    targetFile = file
+                                    createdFiles.add(file)
+                                    file.outputStream().use { output ->
+                                        output.write(headBuf, 0, headLen)
+                                        written = headLen.toLong()
+                                        val buf = ByteArray(8192)
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n < 0) break
+                                            written += n
+                                            if (written > MAX_UPLOAD_BYTES) {
+                                                tooLarge = true
+                                                break
+                                            }
+                                            output.write(buf, 0, n)
+                                        }
                                     }
+                                    if (!tooLarge) urls.add("/uploads/$name")
                                 }
                             }
-                            if (tooLarge) file.delete() else urls.add("/uploads/$name")
+                            if (tooLarge || invalidFile) {
+                                targetFile?.delete()
+                            }
                         }
                     }
                     part.dispose()
                 }
 
+                if (tooLarge || invalidFile) {
+                    createdFiles.forEach { it.delete() }
+                }
+
                 when {
                     tooLarge -> call.respond(HttpStatusCode.PayloadTooLarge, ApiError("Dosya çok büyük (azami 8 MB)."))
+                    invalidFile -> call.respond(
+                        HttpStatusCode.BadRequest,
+                        ApiError("Geçersiz görsel formatı. Yalnızca JPEG, PNG veya WebP yüklenebilir."),
+                    )
                     urls.isEmpty() -> call.respond(HttpStatusCode.BadRequest, ApiError("Görsel dosya bulunamadı."))
                     else -> call.respond(HttpStatusCode.Created, UploadResponse(urls))
                 }
@@ -181,7 +325,7 @@ fun Application.configureRouting() {
  */
 private suspend fun ApplicationCall.requireIsletme(): Boolean {
     val principal = principal<JWTPrincipal>()!!
-    if (principal.payload.getClaim("role").asString() == "isletme") return true
+    if (AuthConfig.parseUserRole(principal.payload.getClaim("role").asString()) == UserRole.ISLETME) return true
     respond(HttpStatusCode.Forbidden, ApiError("Bu işlem için işletme yetkisi gerekir."))
     return false
 }
@@ -193,8 +337,12 @@ private suspend fun ApplicationCall.requireIsletme(): Boolean {
  */
 private suspend fun ApplicationCall.vehicleAccess(plate: String, write: Boolean): Boolean {
     val principal = principal<JWTPrincipal>()!!
-    val role = principal.payload.getClaim("role").asString()
-    if (role == "isletme") return true
+    val role = AuthConfig.parseUserRole(principal.payload.getClaim("role").asString())
+    if (role == UserRole.ISLETME) return true
+    if (role != UserRole.MUSTERI) {
+        respond(HttpStatusCode.Forbidden, ApiError("Geçersiz kullanıcı rolü."))
+        return false
+    }
     if (write) {
         respond(HttpStatusCode.Forbidden, ApiError("Bu işlem için işletme yetkisi gerekir."))
         return false

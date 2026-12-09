@@ -4,7 +4,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.selectAll
@@ -95,7 +97,18 @@ object Repository {
         ),
     )
 
+    private val TR_LOCALE: Locale = Locale.forLanguageTag("tr-TR")
+
     private fun norm(plate: String) = plate.uppercase(Locale.ROOT).replace(" ", "")
+
+    fun sanitizePhotoUrls(photos: List<String>?): List<String>? =
+        photos?.map { it.trim() }
+            ?.filter {
+                it.startsWith("/uploads/") ||
+                    it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }
+            ?.takeIf { it.isNotEmpty() }
 
     /**
      * Veritabanındaki kasa tipi anahtarı → enum. Anahtar, enum adının küçük harfi
@@ -125,15 +138,29 @@ object Repository {
     }
 
     fun vehicleByCustomerId(customerId: String): Vehicle? = transaction {
-        Vehicles.select { Vehicles.customerId eq customerId.trim() }.map(::rowToVehicle).firstOrNull()
+        Vehicles.select { Vehicles.customerId eq customerId.trim().uppercase(Locale.ROOT) }.map(::rowToVehicle).firstOrNull()
+    }
+
+    fun vehiclesByOwnerEmail(email: String): List<Vehicle> = transaction {
+        val target = email.trim()
+        Vehicles.selectAll()
+            .orderBy(Vehicles.customerId, SortOrder.ASC)
+            .filter { it[Vehicles.ownerEmail]?.equals(target, ignoreCase = true) == true }
+            .map(::rowToVehicle)
+    }
+
+    fun allVehicles(): List<Vehicle> = transaction {
+        Vehicles.selectAll()
+            .orderBy(Vehicles.customerId, SortOrder.ASC)
+            .map(::rowToVehicle)
     }
 
     /**
      * Müşteri arama listesi — müşteri ID, isim veya plakada geçen alt dizeyle eşleşir
-     * (büyük/küçük harf duyarsız). Sorgu boşsa tüm müşteriler müşteri ID sırasıyla döner.
+     * (Türkçe büyük/küçük harf duyarsız). Sorgu boşsa tüm müşteriler müşteri ID sırasıyla döner.
      */
     fun customers(query: String?): List<CustomerSummary> = transaction {
-        val q = query?.trim()?.lowercase()
+        val q = query?.trim()?.lowercase(TR_LOCALE)
         Vehicles.selectAll()
             .orderBy(Vehicles.customerId, SortOrder.ASC)
             .map {
@@ -144,9 +171,9 @@ object Repository {
             }
             .filter {
                 q.isNullOrEmpty() ||
-                    it.customerId.lowercase().contains(q) ||
-                    it.owner.lowercase().contains(q) ||
-                    it.plate.lowercase().replace(" ", "").contains(q.replace(" ", ""))
+                    it.customerId.lowercase(TR_LOCALE).contains(q) ||
+                    it.owner.lowercase(TR_LOCALE).contains(q) ||
+                    it.plate.lowercase(TR_LOCALE).replace(" ", "").contains(q.replace(" ", ""))
             }
     }
 
@@ -156,12 +183,13 @@ object Repository {
     }
 
     fun findUserByEmail(email: String): UserRecord? = transaction {
-        Users.select { Users.email eq email.trim().lowercase() }
-            .map {
+        Users.select { Users.email eq email.trim().lowercase(Locale.ROOT) }
+            .mapNotNull {
+                val role = AuthConfig.parseUserRole(it[Users.role]) ?: return@mapNotNull null
                 UserRecord(
                     email = it[Users.email],
                     passwordHash = it[Users.passwordHash],
-                    role = if (it[Users.role] == "musteri") UserRole.MUSTERI else UserRole.ISLETME,
+                    role = role,
                     displayName = it[Users.displayName],
                 )
             }.firstOrNull()
@@ -169,24 +197,34 @@ object Repository {
 
     fun records(plate: String): List<ServiceRecord> = transaction {
         val key = norm(plate)
-        ServiceRecords.select { ServiceRecords.vehiclePlate eq key }
+        val recs = ServiceRecords.select { ServiceRecords.vehiclePlate eq key }
             .orderBy(ServiceRecords.id, SortOrder.DESC)
-            .map { rec ->
-                val recId = rec[ServiceRecords.id]
-                val items = RecordItems.select { RecordItems.recordId eq recId }
-                    .map {
-                        RecordItem(
-                            region = it[RecordItems.region], title = it[RecordItems.title], price = it[RecordItems.price],
-                            photos = it[RecordItems.photosJson]?.let { j -> Json.decodeFromString(j) },
-                        )
-                    }
-                ServiceRecord(
-                    id = recId,
-                    dateIso = rec[ServiceRecords.dateIso],
-                    km = rec[ServiceRecords.km],
-                    items = items,
-                )
-            }
+            .toList()
+        if (recs.isEmpty()) return@transaction emptyList()
+
+        val recIds = recs.map { it[ServiceRecords.id] }
+        val itemsByRecId = RecordItems.select { RecordItems.recordId inList recIds }
+            .groupBy(
+                keySelector = { it[RecordItems.recordId] },
+                valueTransform = {
+                    RecordItem(
+                        region = it[RecordItems.region],
+                        title = it[RecordItems.title],
+                        price = it[RecordItems.price],
+                        photos = it[RecordItems.photosJson]?.let { j -> Json.decodeFromString(j) },
+                    )
+                },
+            )
+
+        recs.map { rec ->
+            val recId = rec[ServiceRecords.id]
+            ServiceRecord(
+                id = recId,
+                dateIso = rec[ServiceRecords.dateIso],
+                km = rec[ServiceRecords.km],
+                items = itemsByRecId[recId] ?: emptyList(),
+            )
+        }
     }
 
     fun suggestions(plate: String): List<Suggestion> = transaction {
@@ -197,6 +235,26 @@ object Repository {
                     price = it[Suggestions.price], note = it[Suggestions.note],
                 )
             }
+    }
+
+    fun createSuggestion(plate: String, req: CreateSuggestionRequest): Suggestion? = transaction {
+        val key = norm(plate)
+        if (Vehicles.select { Vehicles.plate eq key }.empty()) return@transaction null
+        val title = req.title.trim()
+        val note = req.note?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
+        val id = Suggestions.insert {
+            it[vehiclePlate] = key
+            it[region] = req.region
+            it[Suggestions.title] = title
+            it[price] = req.price
+            it[Suggestions.note] = note
+        } get Suggestions.id
+        Suggestion(id = id, region = req.region, title = title, price = req.price, note = note)
+    }
+
+    fun deleteSuggestion(plate: String, id: Int): Boolean = transaction {
+        val key = norm(plate)
+        Suggestions.deleteWhere { (Suggestions.id eq id) and (Suggestions.vehiclePlate eq key) } > 0
     }
 
     // ---------- Kaporta / boya durumu ----------
@@ -283,10 +341,10 @@ object Repository {
         }
     }
 
-    /** Yeni servis kaydı: geçmişe eklenir, aracın km'si güncellenir. */
+    /** Yeni servis kaydı: geçmişe eklenir, aracın km'si yalnızca ileri güncellenir. */
     fun createRecord(plate: String, req: CreateRecordRequest): ServiceRecord? = transaction {
         val key = norm(plate)
-        if (Vehicles.select { Vehicles.plate eq key }.empty()) return@transaction null
+        val current = Vehicles.select { Vehicles.plate eq key }.firstOrNull() ?: return@transaction null
 
         val today = LocalDate.now()
         val recId = ServiceRecords.insert {
@@ -295,18 +353,24 @@ object Repository {
             it[km] = req.km
         } get ServiceRecords.id
 
-        for (item in req.items) {
+        val sanitizedItems = req.items.map { item ->
+            val cleanPhotos = sanitizePhotoUrls(item.photos)
+            val cleanTitle = item.title.trim()
             RecordItems.insert {
                 it[recordId] = recId
                 it[region] = item.region
-                it[title] = item.title
+                it[title] = cleanTitle
                 it[price] = item.price
-                it[photosJson] = item.photos?.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
+                it[photosJson] = cleanPhotos?.let { photos -> Json.encodeToString(photos) }
             }
+            item.copy(title = cleanTitle, photos = cleanPhotos)
         }
-        Vehicles.update({ Vehicles.plate eq key }) { it[km] = req.km }
+        val nextKm = req.km.coerceAtLeast(current[Vehicles.km])
+        if (nextKm != current[Vehicles.km]) {
+            Vehicles.update({ Vehicles.plate eq key }) { it[km] = nextKm }
+        }
 
-        ServiceRecord(id = recId, dateIso = today.toString(), km = req.km, items = req.items)
+        ServiceRecord(id = recId, dateIso = today.toString(), km = req.km, items = sanitizedItems)
     }
 
     /**
@@ -319,8 +383,9 @@ object Repository {
         val today = LocalDate.now()
 
         return MAINTENANCE_RULES.map { rule ->
+            val kw = rule.matchKeyword.lowercase(TR_LOCALE)
             val match = recs.firstNotNullOfOrNull { rec ->
-                rec.items.firstOrNull { it.title.contains(rule.matchKeyword, ignoreCase = true) }
+                rec.items.firstOrNull { it.title.lowercase(TR_LOCALE).contains(kw) }
                     ?.let { rec to it }
             }
             if (match == null) {
