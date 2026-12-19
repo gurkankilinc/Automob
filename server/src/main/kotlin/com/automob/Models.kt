@@ -15,6 +15,8 @@ enum class BodyType {
     @SerialName("sedan") SEDAN,
     @SerialName("hatchback") HATCHBACK,
     @SerialName("suv") SUV,
+    @SerialName("panelvan") PANELVAN,
+    @SerialName("pickup") PICKUP,
     @SerialName("minibus") MINIBUS,
     @SerialName("kamyon") KAMYON,
     @SerialName("otobus") OTOBUS,
