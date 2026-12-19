@@ -1,13 +1,19 @@
 // Tema, ilk boyamadan önce uygulanmalı (flaş önlemek için en üstte)
 import { theme } from "./state/theme";
 
-// Yazı tipleri — projeye gömülü (@fontsource), çalışma anında dış bağımlılık yok
-import "@fontsource/chakra-petch/500.css";
-import "@fontsource/chakra-petch/600.css";
-import "@fontsource/chakra-petch/700.css";
-import "@fontsource/exo-2/400.css";
-import "@fontsource/exo-2/600.css";
-import "@fontsource/jetbrains-mono/500.css";
+// Yazı tipleri — yalnızca Türkçe dahil latin + latin-ext alt kümeleri (4G/mobil boyut optimizasyonu)
+import "@fontsource/chakra-petch/latin-500.css";
+import "@fontsource/chakra-petch/latin-ext-500.css";
+import "@fontsource/chakra-petch/latin-600.css";
+import "@fontsource/chakra-petch/latin-ext-600.css";
+import "@fontsource/chakra-petch/latin-700.css";
+import "@fontsource/chakra-petch/latin-ext-700.css";
+import "@fontsource/exo-2/latin-400.css";
+import "@fontsource/exo-2/latin-ext-400.css";
+import "@fontsource/exo-2/latin-600.css";
+import "@fontsource/exo-2/latin-ext-600.css";
+import "@fontsource/jetbrains-mono/latin-500.css";
+import "@fontsource/jetbrains-mono/latin-ext-500.css";
 import "./style.css";
 import "./styles/header.css";
 import "./styles/service-panel.css";
