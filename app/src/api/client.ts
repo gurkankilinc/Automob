@@ -21,6 +21,7 @@ export interface ApiVehicle {
   year: number;
   vin: string;
   bodyType: ApiBodyType;
+  color?: string | null;
   km: number;
   owner: string;
   phone: string;
@@ -196,7 +197,7 @@ export const api = {
    * Araç alanlarını kısmi günceller (servis girişi km'si / kasa tipi düzeltmesi).
    * Sunucu km'yi geriye almaz — çağıran taraf dönen aracı esas almalı.
    */
-  updateVehicle: (plate: string, body: { km?: number; bodyType?: ApiBodyType }) =>
+  updateVehicle: (plate: string, body: { km?: number; bodyType?: ApiBodyType; color?: string }) =>
     j<ApiVehicle>(`/vehicles/${encodeURIComponent(plate)}`, {
       method: "PATCH",
       body: JSON.stringify(body),

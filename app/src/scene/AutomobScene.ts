@@ -113,6 +113,8 @@ export class AutomobScene {
   private isRearEngine = false;
   private lastFrameTime = 0;
   private lastPanelStates: Record<string, { state: string }> = {};
+  private vehicleColorHex = "#26466d";
+  private plateText = "34 ABC 123";
   private readonly canEdit: boolean;
 
   public get activeRegion(): RegionId | null { return this.focusedRegion; }
@@ -377,6 +379,18 @@ export class AutomobScene {
     for (const [id, open] of savedOpen) if (open) this.setPartOpen(id, true);
     this.setPanelStateColors(this.lastPanelStates);
     this.lastInteract = performance.now();
+  }
+
+  /** Araç gövde rengini (X-Ray cam tonu) günceller. */
+  setVehicleColor(hex: string): void {
+    this.vehicleColorHex = hex;
+    void this.vehicleColorHex;
+  }
+
+  /** Ön ve arka 3B plaka metnini günceller. */
+  setPlateText(plate: string): void {
+    this.plateText = plate;
+    void this.plateText;
   }
 
   /** Bir kaporta bölgesinin (kaput/kapılar/bagaj/gövde) rengini değiştirir. */

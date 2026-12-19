@@ -19,7 +19,7 @@ import "./styles/customers.css";
 import { AutomobScene, type ViewName } from "./scene/AutomobScene";
 import type { BodyType, RegionId, OpenablePart } from "./scene/carWireframe";
 import { BODY_CONFIGS, ALL_REGION_IDS } from "./scene/carWireframe";
-import { demoVehicle } from "./data/demoVehicle";
+import { demoVehicle, VEHICLE_COLORS } from "./data/demoVehicle";
 import { service } from "./data/service";
 import { CATALOG, REGION_LABELS, type CatalogItem } from "./data/catalog";
 import { store, formatDate } from "./state/store";
@@ -169,7 +169,7 @@ async function loadVehicleByPlate(plate: string): Promise<boolean> {
       api.getSuggestions(plate),
       api.getPanels(plate),
     ]);
-    Object.assign(demoVehicle, veh);
+    Object.assign(demoVehicle, veh, { color: veh.color ?? "#26466d" });
     vehicleGeneration++;
     store.loadVehicleData({
       suggestions: sugs.map((s) => ({
@@ -323,6 +323,8 @@ async function start(): Promise<void> {
   const gl = document.getElementById("gl") as HTMLCanvasElement;
   const overlay = document.getElementById("overlay") as HTMLCanvasElement;
   const scene = new AutomobScene(viewport, gl, overlay, demoVehicle.bodyType, { canEdit: !isMusteri });
+  scene.setVehicleColor(demoVehicle.color);
+  scene.setPlateText(demoVehicle.plate);
   // Geliştirme derlemesinde sahneyi konsoldan incelenebilir yap (hata ayıklama).
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__scene = scene;
 
@@ -402,6 +404,51 @@ async function start(): Promise<void> {
         });
       }
     });
+  }
+
+  // ---------- Araç rengi seçici ----------
+  const colorRow = document.getElementById("color-row");
+  const colorNameEl = document.getElementById("color-name");
+  const colorBtns = new Map<string, HTMLButtonElement>();
+  function setActiveColor(hex: string): void {
+    const norm = hex.toLowerCase();
+    const matched = VEHICLE_COLORS.find((c) => c.hex.toLowerCase() === norm);
+    if (colorNameEl) colorNameEl.textContent = matched?.label ?? norm.toUpperCase();
+    for (const [k, btn] of colorBtns) {
+      const active = k === norm;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
+  if (colorRow) {
+    for (const opt of VEHICLE_COLORS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "color-swatch";
+      btn.style.backgroundColor = opt.hex;
+      btn.title = opt.label;
+      btn.setAttribute("aria-label", `Araç rengi: ${opt.label}`);
+      btn.addEventListener("click", () => {
+        const previous = demoVehicle.color;
+        if (opt.hex.toLowerCase() === previous.toLowerCase()) return;
+        demoVehicle.color = opt.hex;
+        scene.setVehicleColor(opt.hex);
+        setActiveColor(opt.hex);
+        if (apiOnline && auth.user?.role !== "musteri") {
+          const gen = vehicleGeneration;
+          api.updateVehicle(demoVehicle.plate, { color: opt.hex }).catch(() => {
+            if (gen !== vehicleGeneration) return;
+            demoVehicle.color = previous;
+            scene.setVehicleColor(previous);
+            setActiveColor(previous);
+            showToast("Araç rengi kaydedilemedi.");
+          });
+        }
+      });
+      colorRow.appendChild(btn);
+      colorBtns.set(opt.hex.toLowerCase(), btn);
+    }
+    setActiveColor(demoVehicle.color);
   }
 
   // ---------- Açılır parçalar (kompakt Kapaklar açılır menüsü) ----------
@@ -765,6 +812,9 @@ async function start(): Promise<void> {
     // öncekinin yarım kalan işlemi kendi aracında saklı kalır.
     store.loadCartFor(demoVehicle.plate, { useDraft: !isMusteri, online: apiOnline });
     scene.setBodyType(demoVehicle.bodyType);
+    scene.setVehicleColor(demoVehicle.color);
+    scene.setPlateText(demoVehicle.plate);
+    setActiveColor(demoVehicle.color);
     syncPartButtons();
     setActiveBody(demoVehicle.bodyType);
     renderMeta(demoVehicle.bodyType);
