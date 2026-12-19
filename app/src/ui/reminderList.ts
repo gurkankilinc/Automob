@@ -18,6 +18,7 @@ export function renderReminderList(
   for (const r of list) {
     const li = document.createElement("li");
     li.className = `reminder-row status-${r.status}`;
+    if (r.region) li.dataset.region = r.region;
     const clickable = !!(opts.onRowClick && r.region);
     if (clickable) li.classList.add("clickable");
 

@@ -61,6 +61,11 @@ function cycle(id: PanelId): void {
   apply(id, next);
 }
 
+/** 3B sahne üzerinden kaporta paneline tıklandığında 2B şemayla aynı durum döngüsünü uygular. */
+export function cyclePanelState(id: PanelId): void {
+  cycle(id);
+}
+
 function renderSvg(): void {
   if (!svgRoot) return;
   for (const def of BODY_PANELS) {

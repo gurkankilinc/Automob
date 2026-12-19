@@ -10,6 +10,11 @@ import "@fontsource/exo-2/600.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "./style.css";
 import "./styles/auth.css";
+import "./styles/scene.css";
+import "./styles/catalog-drawer.css";
+import "./styles/panels.css";
+import "./styles/report.css";
+import "./styles/customers.css";
 
 import { AutomobScene, type ViewName } from "./scene/AutomobScene";
 import type { BodyType, RegionId, OpenablePart } from "./scene/carWireframe";
@@ -25,10 +30,10 @@ import { api, ApiHttpError, type ApiReminder } from "./api/client";
 import { initServicePanel } from "./ui/servicePanel";
 import { initCustomerView } from "./ui/customerView";
 import { initCustomerSearch } from "./ui/customerSearch";
-import { initPanelDiagram } from "./ui/panelDiagram";
-import { PANEL_STATE_ORDER, PANEL_STATE_LABEL } from "./data/bodyPanels";
-import type { PanelState } from "./data/bodyPanels";
-import { openCatalog } from "./ui/catalogModal";
+import { initPanelDiagram, cyclePanelState } from "./ui/panelDiagram";
+import { BODY_PANELS, PANEL_STATE_ORDER, PANEL_STATE_LABEL } from "./data/bodyPanels";
+import type { PanelId, PanelState } from "./data/bodyPanels";
+import { openCatalog, closeCatalog, isCatalogOpen } from "./ui/catalogModal";
 import { openReport, type ReportData } from "./ui/report";
 import { showToast } from "./ui/toast";
 import { initLoginStage, setAuthBusy, playLaunch, stopLoginStage } from "./ui/loginStage";
@@ -321,12 +326,13 @@ async function start(): Promise<void> {
   // Geliştirme derlemesinde sahneyi konsoldan incelenebilir yap (hata ayıklama).
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__scene = scene;
 
-  // Kullanıcının elle gizlediği bölgeler (veri durumundan bağımsız görünürlük)
-  const hidden = new Set<RegionId>();
+  const focusBanner = document.getElementById("focus-banner");
+  const focusBannerText = document.getElementById("focus-banner-text");
+  const focusResetBtn = document.getElementById("focus-reset-btn");
 
   function syncScene(): void {
     for (const id of ALL_REGION_IDS) {
-      const mode = hidden.has(id) ? "off" : store.regionMode(id);
+      const mode = store.regionMode(id);
       scene.setRegionMode(id, mode);
       const firstCart = store.cart.find((i) => i.region === id);
       const firstSug = store.suggestions.find((s) => s.region === id);
@@ -349,21 +355,9 @@ async function start(): Promise<void> {
     document.getElementById("op-summary")!.textContent = `${done} işlem · ${suggest} öneri`;
   }
 
-  function toggleRegion(id: RegionId): void {
-    if (hidden.has(id)) hidden.delete(id);
-    else if (store.regionMode(id) !== "off") hidden.add(id);
-    syncScene();
-  }
-
-  scene.onRegionClicked = toggleRegion;
-  for (const el of document.querySelectorAll<HTMLButtonElement>(".colabel")) {
-    el.addEventListener("click", () => toggleRegion(el.dataset.region as RegionId));
-  }
-
-  // Otomatik vurgulama: bir bölgeye kalem eklenince görünür yap + kamerayı oraya uçur
+  // Otomatik vurgulama: bir bölgeye kalem eklenince o bölgeye odaklan
   store.onAdd((region) => {
-    hidden.delete(region);
-    scene.flyToRegion(region); // motor bölgesi ise kaputu da açar
+    scene.focusRegion(region);
     syncPartButtons();
   });
 
@@ -410,14 +404,16 @@ async function start(): Promise<void> {
     });
   }
 
-  // ---------- Açılır parçalar (kaput / kapılar / bagaj) ----------
-  // Sahnede sol tık ile de açılır; buradaki düğmeler hem kısayol hem de
-  // "hangi parça açık" göstergesi olarak çalışır.
+  // ---------- Açılır parçalar (kompakt Kapaklar açılır menüsü) ----------
   const PART_SHORT: Record<OpenablePart, string> = {
     hood: "Kaput", doorFL: "Sol Ön", doorFR: "Sağ Ön",
     doorRL: "Sol Arka", doorRR: "Sağ Arka", trunk: "Bagaj",
   };
   const PART_ORDER: OpenablePart[] = ["hood", "doorFL", "doorFR", "doorRL", "doorRR", "trunk"];
+  const partsBox = document.getElementById("parts-box");
+  const partsTrigger = document.getElementById("parts-trigger") as HTMLButtonElement | null;
+  const partsBadge = document.getElementById("parts-badge");
+  const partsPopover = document.getElementById("parts-popover");
   const partsBtnWrap = document.getElementById("parts-btns")!;
   const partsAllBtn = document.getElementById("parts-all") as HTMLButtonElement;
   const partBtns = new Map<OpenablePart, HTMLButtonElement>();
@@ -432,9 +428,22 @@ async function start(): Promise<void> {
     partsBtnWrap.appendChild(b);
     partBtns.set(id, b);
   }
-  const partsBox = document.getElementById("parts-box");
+  function setPartsPopoverOpen(open: boolean): void {
+    if (!partsPopover || !partsTrigger) return;
+    partsPopover.hidden = !open;
+    partsTrigger.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  partsTrigger?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setPartsPopoverOpen(partsPopover?.hidden ?? true);
+  });
+  document.addEventListener("click", (e) => {
+    if (partsPopover && !partsPopover.hidden && partsBox && !partsBox.contains(e.target as Node)) {
+      setPartsPopoverOpen(false);
+    }
+  });
   function syncPartButtons(): void {
-    let anyOpen = false;
+    let openCount = 0;
     let visibleCount = 0;
     for (const [id, b] of partBtns) {
       const exists = scene.hasPart(id);
@@ -442,14 +451,20 @@ async function start(): Promise<void> {
       if (!exists) continue;
       visibleCount++;
       const open = scene.isPartOpen(id);
-      if (open) anyOpen = true;
+      if (open) openCount++;
       b.classList.toggle("open", open);
       b.setAttribute("aria-pressed", open ? "true" : "false");
       b.title = `${PART_SHORT[id]} — ${open ? "açık (kapatmak için tıkla)" : "kapalı (açmak için tıkla)"}`;
     }
-    if (partsBox) partsBox.hidden = visibleCount === 0;
+    const hideBox = scene.getSceneMode() !== "mechanical" || visibleCount === 0;
+    if (partsBox) partsBox.hidden = hideBox;
+    if (hideBox) setPartsPopoverOpen(false);
+    if (partsBadge) {
+      partsBadge.hidden = openCount === 0;
+      partsBadge.textContent = String(openCount);
+    }
     partsAllBtn.hidden = visibleCount === 0;
-    partsAllBtn.textContent = anyOpen ? "Tümünü kapat" : "Tümünü aç";
+    partsAllBtn.textContent = openCount > 0 ? "Tümünü kapat" : "Tümünü aç";
     scene.syncOverlayLayout();
   }
   partsAllBtn.addEventListener("click", () => {
@@ -460,33 +475,16 @@ async function start(): Promise<void> {
   scene.onPartToggled = () => syncPartButtons();
   syncPartButtons();
 
-  // ---------- 3B Parça İnceleme Butonları ----------
-  const inspectBtns = document.querySelectorAll<HTMLButtonElement>(".inspect-btn[data-region]");
-  const inspectClearBtn = document.getElementById("inspect-clear") as HTMLButtonElement;
-
-  for (const b of inspectBtns) {
-    b.addEventListener("click", () => {
-      const region = b.dataset.region as RegionId;
-      scene.inspectRegion(region);
-      syncInspectButtons();
-    });
-  }
-
-  inspectClearBtn?.addEventListener("click", () => {
-    scene.inspectRegion(null);
-    syncInspectButtons();
+  // ---------- Odak çipi & Klavye (Esc) ----------
+  focusResetBtn?.addEventListener("click", () => {
+    scene.focusRegion(null);
+    closeCatalog();
   });
-
-  function syncInspectButtons() {
-    for (const b of inspectBtns) {
-      const isActive = scene.activeRegion === b.dataset.region;
-      b.classList.toggle("open", isActive);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !isCatalogOpen() && scene.activeRegion) {
+      scene.focusRegion(null);
     }
-  }
-
-  scene.onInspectRegionChanged = () => {
-    syncInspectButtons();
-  };
+  });
 
   // ---------- Kamera ön ayarları ----------
   const camButtons = [...document.querySelectorAll<HTMLButtonElement>(".cam")];
@@ -519,6 +517,8 @@ async function start(): Promise<void> {
 
   function switchTab(tab: Tab): void {
     const effective: Tab = isMusteri && (tab === "servis" || tab === "musteriler") ? "musteri" : tab;
+    closeCatalog();
+    setPartsPopoverOpen(false);
     for (const b of tabButtons) b.classList.toggle("active", b.dataset.tab === effective);
     syncTabIndicator();
     document.getElementById("view-servis")!.classList.toggle("hidden", effective !== "servis");
@@ -530,6 +530,8 @@ async function start(): Promise<void> {
       const slot = document.getElementById(slotId)!;
       slot.appendChild(viewport); // tek sahne örneği görünümler arasında taşınır
       viewport.classList.remove("viewport-detached");
+      scene.setSceneMode(effective === "kaporta" ? "body" : "mechanical");
+      syncPartButtons();
     }
     if (location.hash !== `#${effective}`) history.replaceState(null, "", `#${effective}`);
   }
@@ -691,19 +693,49 @@ async function start(): Promise<void> {
   }
 
   initServicePanel({
-    onRegionRowClick: toggleRegion,
+    onRegionRowClick: (id) => {
+      scene.focusRegion(id);
+      if (!isMusteri) openCatalog(id);
+    },
+    onKaportaClick: () => switchTab("kaporta"),
+    focusedRegion: () => scene.activeRegion,
     onCartChanged: syncScene,
     onSaveAndReport: saveAndReport,
     onKmChange: (km) => void changeKm(km),
   });
-  initCustomerView({
+  const customerView = initCustomerView({
     onTimelineRegionClick: (id) => {
-      hidden.delete(id);
       syncScene();
-      scene.flyToRegion(id);
+      scene.focusRegion(id);
+      customerView.highlightRegion(id);
       syncPartButtons();
     },
   });
+
+  scene.onRegionSelected = (id) => {
+    const activeTab = parseTab(location.hash);
+    if (activeTab === "servis" && !isMusteri) {
+      openCatalog(id);
+    } else if (activeTab === "musteri") {
+      customerView.highlightRegion(id);
+    }
+  };
+  scene.onFocusChanged = (id) => {
+    if (focusBanner && focusBannerText) {
+      focusBanner.hidden = id === null;
+      focusBannerText.textContent = id ? `${REGION_LABELS[id]} · X-Ray Odak` : "";
+    }
+    if (id === null) {
+      customerView.highlightRegion(null);
+    }
+    store.notify();
+  };
+  scene.onBodyPanelClicked = (panelId) => cyclePanelState(panelId as PanelId);
+  scene.getPanelTooltip = (panelId) => {
+    const def = BODY_PANELS.find((p) => p.id === panelId);
+    const st = store.panelStatus[panelId as PanelId]?.state ?? "orijinal";
+    return `${def?.label ?? panelId} · ${PANEL_STATE_LABEL[st]}`;
+  };
 
   // ---------- Müşteriler (arama) — yalnızca işletme rolü ----------
   // Bir müşteri seçilince tüm panolar (3D şema, servis geçmişi, kaporta durumu,
@@ -721,9 +753,9 @@ async function start(): Promise<void> {
       showToast("Müşteri bilgisi alınamadı.");
       return;
     }
-    hidden.clear();
     lastReport = null;
-    scene.inspectRegion(null);
+    closeCatalog();
+    scene.focusRegion(null, { resetCamera: false });
     scene.setAllParts(false);
     if (!(await loadVehicleByPlate(plate))) {
       showToast("Araç verisi yüklenemedi.");
@@ -734,7 +766,6 @@ async function start(): Promise<void> {
     store.loadCartFor(demoVehicle.plate, { useDraft: !isMusteri, online: apiOnline });
     scene.setBodyType(demoVehicle.bodyType);
     syncPartButtons();
-    syncInspectButtons();
     setActiveBody(demoVehicle.bodyType);
     renderMeta(demoVehicle.bodyType);
     document.getElementById("plate")!.textContent = demoVehicle.plate;

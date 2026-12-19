@@ -12,7 +12,8 @@ export interface ApiService {
 
 /** Backend'deki BodyType enum'u ile birebir — scene/carWireframe.ts BodyType ile de eşleşir. */
 export type ApiBodyType =
-  | "sedan" | "hatchback" | "suv" | "minibus" | "kamyon" | "otobus" | "tir" | "motor";
+  | "sedan" | "hatchback" | "suv" | "panelvan" | "pickup"
+  | "minibus" | "kamyon" | "otobus" | "tir" | "motor";
 
 export interface ApiVehicle {
   plate: string;

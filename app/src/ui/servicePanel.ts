@@ -13,6 +13,8 @@ const MODE_CHIP: Record<string, string> = { done: "Değişti", suggest: "Öneri"
 /** Servis paneli: araç kartı + bölge listesi (sol) ve işlem sepeti (sağ). */
 export function initServicePanel(opts: {
   onRegionRowClick: (id: RegionId) => void;
+  onKaportaClick?: () => void;
+  focusedRegion?: () => RegionId | null;
   onCartChanged: () => void;
   onSaveAndReport: () => void;
   /** Servis girişinde okunan km değiştirildi — kalıcılaştırma çağıranın işi. */
@@ -33,11 +35,12 @@ export function initServicePanel(opts: {
   function renderRegions(): void {
     regionList.innerHTML = "";
     let active = 0;
+    const focused = opts.focusedRegion?.() ?? null;
     for (const id of interactive) {
       const mode = store.regionMode(id);
       if (mode !== "off") active++;
       const li = document.createElement("li");
-      li.className = `interactive mode-${mode}`;
+      li.className = `interactive mode-${mode}${focused === id ? " focused" : ""}`;
       li.innerHTML =
         `<span class="dot"></span><span class="name">${escapeHtml(REGION_LABELS[id])}</span>` +
         `<span class="chip">${escapeHtml(MODE_CHIP[mode])}</span>`;
@@ -56,8 +59,14 @@ export function initServicePanel(opts: {
     }
     for (const name of staticRegions) {
       const li = document.createElement("li");
-      li.className = "static";
-      li.innerHTML = `<span class="dot"></span><span class="name">${escapeHtml(name)}</span>`;
+      li.className = opts.onKaportaClick ? "interactive mode-off" : "static";
+      li.innerHTML =
+        `<span class="dot"></span><span class="name">${escapeHtml(name)}</span>` +
+        (opts.onKaportaClick ? `<span class="chip">Sekme →</span>` : "");
+      if (opts.onKaportaClick) {
+        li.title = "Kaporta / Boya Durumu sekmesine git";
+        li.addEventListener("click", () => opts.onKaportaClick!());
+      }
       regionList.appendChild(li);
     }
     regionCount.textContent = `${active} aktif`;

@@ -9,11 +9,25 @@ import { escapeHtml } from "./escapeHtml";
 /** Müşteri görünümü: sağlık halkası + bakım takvimi + tıklanabilir zaman çizelgesi (tasarım §04). */
 export function initCustomerView(opts: {
   onTimelineRegionClick: (id: RegionId) => void;
-}): void {
+}): { highlightRegion: (id: RegionId | null) => void } {
   const healthEl = document.getElementById("health")!;
   const chipsEl = document.getElementById("health-chips")!;
   const reminderListEl = document.getElementById("cust-reminder-list")!;
   const timelineEl = document.getElementById("timeline")!;
+  let activeHighlight: RegionId | null = null;
+
+  function applyHighlight(): void {
+    const els = document.querySelectorAll<HTMLElement>(
+      "#cust-reminder-list [data-region], #timeline [data-region]",
+    );
+    let firstMatch: HTMLElement | null = null;
+    for (const el of els) {
+      const matched = activeHighlight !== null && el.dataset.region === activeHighlight;
+      el.classList.toggle("is-highlighted", matched);
+      if (matched && !firstMatch) firstMatch = el;
+    }
+    firstMatch?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   function render(): void {
     const cartSuggestions = store.cart.filter((i) => i.kind === "oneri");
@@ -66,6 +80,7 @@ export function initCustomerView(opts: {
       for (const s of suggestions) {
         const row = document.createElement("div");
         row.className = "tl-item oneri linked";
+        row.dataset.region = s.region;
         const txt = document.createElement("span");
         txt.className = "txt";
         txt.textContent = `${s.title} — önerildi${s.note ? ` (${s.note})` : ""}`;
@@ -93,6 +108,7 @@ export function initCustomerView(opts: {
       for (const item of rec.items) {
         const row = document.createElement("div");
         row.className = `tl-item${item.region ? " linked" : ""}`;
+        if (item.region) row.dataset.region = item.region;
         const txt = document.createElement("span");
         txt.className = "txt";
         txt.textContent = item.title;
@@ -114,8 +130,16 @@ export function initCustomerView(opts: {
       }
       timelineEl.appendChild(wrap);
     }
+    applyHighlight();
   }
 
   store.subscribe(render);
   render();
+
+  return {
+    highlightRegion(id: RegionId | null) {
+      activeHighlight = id;
+      applyHighlight();
+    },
+  };
 }
