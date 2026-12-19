@@ -4,13 +4,16 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import {
-  buildCarWireframe, ALL_REGION_IDS,
-  type BodyType, type RegionId, type PaintZone, type OpenablePart, type PartDef,
+  buildCarWireframe, ALL_REGION_IDS, BODY_CONFIGS,
+  type BodyType, type RegionId, type OpenablePart,
 } from "./carWireframe";
 import {
   getRegionDefs, createGlowTexture, MODE_COLOR, MODE_GLOW,
   type RegionDef, type RegionMode,
 } from "./regions";
+import { buildXRayShell, isCoreArchetype, type XRayShellResult } from "./xrayShell";
+import { buildMechanicalChassis, type MechanicalChassisResult, type MechanicalMatEntry } from "./mechanicalChassis";
+import { buildLicensePlatePair, type LicensePlatePair } from "./licensePlate";
 import { SmartPins } from "./smartPins";
 import { PALETTE } from "./palette";
 
@@ -39,19 +42,21 @@ const VIEWS: Record<ViewName, ViewDef> = {
 
 interface RegionRuntime {
   def: RegionDef;
-  lines: LineSegments2;
-  normalMat: LineMaterial;
-  doneMat: LineMaterial;
-  suggestMat: LineMaterial;
-  hoverMat: LineMaterial;
+  lines: LineSegments2 | null;
+  normalMat: LineMaterial | null;
+  doneMat: LineMaterial | null;
+  suggestMat: LineMaterial | null;
+  hoverMat: LineMaterial | null;
   glow: THREE.Sprite;
   hitMeshes: THREE.Mesh[];
 }
 
 interface PartRuntime {
-  def: PartDef;
+  id: OpenablePart;
+  label: string;
   group: THREE.Group;
   axis: THREE.Vector3;
+  maxAngle: number;
   /** 0 = kapalı, 1 = tam açık (animasyonlu) */
   k: number;
   open: boolean;
@@ -78,9 +83,10 @@ export class AutomobScene {
   private carGroup: THREE.Group | null = null;
   private carMaterials: LineMaterial[] = [];
   private shellLineMats: { mat: LineMaterial; baseOpacity: number }[] = [];
-  private solidMats: { mat: THREE.MeshStandardMaterial; region: RegionId | null; baseOpacity: number }[] = [];
-  private paintMaterials = new Map<PaintZone, LineMaterial[]>();
-  private paintColors = new Map<PaintZone, number>();
+  private solidMats: MechanicalMatEntry[] = [];
+  private xrayShell: XRayShellResult | null = null;
+  private mechanicalChassis: MechanicalChassisResult | null = null;
+  private licensePlates: LicensePlatePair | null = null;
   private regions = new Map<RegionId, RegionRuntime>();
   private partsRt = new Map<OpenablePart, PartRuntime>();
   private modes = new Map<RegionId, RegionMode>();
@@ -131,6 +137,8 @@ export class AutomobScene {
       canvas: glCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true,
     });
     this.renderer.setClearColor(0x000000, 0);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -158,17 +166,19 @@ export class AutomobScene {
       glCanvas.classList.remove("dragging");
     });
 
-    const ambLight = new THREE.AmbientLight(0xffffff, 0.75);
-    const dirLight1 = new THREE.DirectionalLight(0xfffaed, 1.5);
-    dirLight1.position.set(6, 12, 8);
+    const ambLight = new THREE.AmbientLight(0xdbeafe, 0.55);
+    const dirLight1 = new THREE.DirectionalLight(0xfff8e7, 1.85);
+    dirLight1.position.set(6, 11, 8);
     dirLight1.castShadow = true;
     dirLight1.shadow.mapSize.width = 1024;
     dirLight1.shadow.mapSize.height = 1024;
 
-    const dirLight2 = new THREE.DirectionalLight(0x38bdf8, 0.95);
-    dirLight2.position.set(-8, 5, -8);
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x0f172a, 0.6);
-    this.scene.add(ambLight, dirLight1, dirLight2, hemiLight);
+    const dirLight2 = new THREE.DirectionalLight(0x60a5fa, 1.15);
+    dirLight2.position.set(-8, 6, -7);
+    const fillLight = new THREE.DirectionalLight(0xfef3c7, 0.65);
+    fillLight.position.set(3, 2, -9);
+    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x0f172a, 0.72);
+    this.scene.add(ambLight, dirLight1, dirLight2, fillLight, hemiLight);
 
     const grid = new THREE.GridHelper(8, 10, PALETTE.gridCenter, PALETTE.grid);
     const gm = grid.material as THREE.LineBasicMaterial;
@@ -308,11 +318,12 @@ export class AutomobScene {
 
   public setPanelStateColors(panelStates: Record<string, { state: string }>): void {
     this.lastPanelStates = panelStates;
+    const origColor = new THREE.Color(this.vehicleColorHex).lerp(new THREE.Color(0x475569), 0.38);
     const COLOR_MAP: Record<string, number> = {
       degisen: 0xEF4444,        // Kırmızı
       boyali: 0xD2B48C,         // Hafif Açık Kahverengi (Tan / Light Brown)
       "lokal-boyali": 0xF59E0B, // Amber / Sarı
-      orijinal: 0x475569,       // Nötr Gövde
+      orijinal: origColor.getHex(),
     };
 
     for (const [panelId, mesh] of this.panelMeshes) {
@@ -321,7 +332,7 @@ export class AutomobScene {
       const hex = COLOR_MAP[st] ?? COLOR_MAP.orijinal;
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mat.color.setHex(hex);
-      mat.opacity = st === "orijinal" ? 0.48 : 0.88;
+      mat.opacity = st === "orijinal" ? 0.42 : 0.86;
       mat.needsUpdate = true;
     }
   }
@@ -334,21 +345,23 @@ export class AutomobScene {
     const rt = this.regions.get(id);
     if (!rt) return;
     const isHighlighted = this.hoveredRegion === id || this.focusedRegion === id;
-    if (mode === "done") {
-      rt.lines.material = rt.doneMat;
-    } else if (mode === "suggest") {
-      rt.lines.material = rt.suggestMat;
-    } else if (isHighlighted) {
-      rt.lines.material = rt.hoverMat;
-    } else {
-      rt.lines.material = rt.normalMat;
+    if (rt.lines && rt.doneMat && rt.suggestMat && rt.hoverMat && rt.normalMat) {
+      if (mode === "done") {
+        rt.lines.material = rt.doneMat;
+      } else if (mode === "suggest") {
+        rt.lines.material = rt.suggestMat;
+      } else if (isHighlighted) {
+        rt.lines.material = rt.hoverMat;
+      } else {
+        rt.lines.material = rt.normalMat;
+      }
     }
     const showGlow = mode !== "off" || isHighlighted;
     rt.glow.visible = showGlow;
     if (showGlow) {
       const m = rt.glow.material as THREE.SpriteMaterial;
       m.map = mode === "suggest" ? this.suggestTex : this.doneTex;
-      m.opacity = isHighlighted ? 0.95 : 0.78;
+      m.opacity = isHighlighted ? 0.72 : 0.5;
       m.needsUpdate = true;
     }
   }
@@ -375,35 +388,25 @@ export class AutomobScene {
     this.disposeCar();
     this.buildCar(body, false);
     for (const [id, m] of savedModes) this.setRegionMode(id, m);
-    for (const [zone, color] of this.paintColors) this.applyPaintColor(zone, color);
     for (const [id, open] of savedOpen) if (open) this.setPartOpen(id, true);
     this.setPanelStateColors(this.lastPanelStates);
     this.lastInteract = performance.now();
   }
 
-  /** Araç gövde rengini (X-Ray cam tonu) günceller. */
+  /** Araç gövde rengini (X-Ray cam tonu ve orijinal kaporta tonu) günceller. */
   setVehicleColor(hex: string): void {
     this.vehicleColorHex = hex;
-    void this.vehicleColorHex;
+    this.xrayShell?.setBodyColor(hex);
+    this.setPanelStateColors(this.lastPanelStates);
   }
 
   /** Ön ve arka 3B plaka metnini günceller. */
   setPlateText(plate: string): void {
     this.plateText = plate;
-    void this.plateText;
-  }
-
-  /** Bir kaporta bölgesinin (kaput/kapılar/bagaj/gövde) rengini değiştirir. */
-  setPaintColor(zone: PaintZone, color: number): void {
-    this.paintColors.set(zone, color);
-    this.applyPaintColor(zone, color);
+    this.licensePlates?.setPlateText(plate);
   }
 
   // ---- Açılır parçalar ----
-
-  listParts(): PartDef[] {
-    return [...this.partsRt.values()].map((rt) => rt.def);
-  }
 
   hasPart(id: OpenablePart): boolean {
     return this.partsRt.has(id);
@@ -479,6 +482,11 @@ export class AutomobScene {
     this.focusedRegion = null;
     this.hoveredRegion = null;
     for (const s of this.shellLineMats) s.mat.opacity = s.baseOpacity;
+    if (this.xrayShell) {
+      for (const sm of this.xrayShell.shaderMats) {
+        sm.mat.uniforms.uOpacity.value = sm.baseOpacity;
+      }
+    }
     for (const s of this.solidMats) s.mat.opacity = s.baseOpacity;
 
     this.target.copy(this.carTarget);
@@ -524,12 +532,6 @@ export class AutomobScene {
   }
 
   // ---------- Kurulum ----------
-
-  private applyPaintColor(zone: PaintZone, color: number): void {
-    const mats = this.paintMaterials.get(zone);
-    if (!mats) return;
-    for (const m of mats) m.color.setHex(color);
-  }
 
   private startTween(v: ViewDef): void {
     this.lastInteract = performance.now();
@@ -597,16 +599,18 @@ export class AutomobScene {
   }
 
   private buildCar(body: BodyType, animateDriveIn = false): void {
-    const car = buildCarWireframe(body);
-    this.defs = getRegionDefs(car.cfg);
-    this.currentWheelR = car.cfg.wheelR;
-    this.isRearEngine = car.cfg.engine.x0 < 0;
+    const cfg = BODY_CONFIGS[body];
+    this.defs = getRegionDefs(cfg);
+    this.currentWheelR = cfg.wheelR;
+    this.isRearEngine = cfg.engine.x0 < 0;
     const group = new THREE.Group();
 
     this.compGroups.clear();
     this.shellLineMats = [];
     this.solidMats = [];
     this.wheelMeshGroups = [];
+    this.partsRt.clear();
+    this.panelMeshes.clear();
     this.driveInAnim = {
       active: animateDriveIn && !this.reduced,
       startTime: performance.now(),
@@ -619,8 +623,8 @@ export class AutomobScene {
 
     // Skid marks on floor
     const skidPos = [
-      -5.0, 0.005, -car.cfg.bodyHalfW, 0.1, 0.005, -car.cfg.bodyHalfW,
-      -5.0, 0.005, car.cfg.bodyHalfW, 0.1, 0.005, car.cfg.bodyHalfW,
+      -5.0, 0.005, -cfg.bodyHalfW, 0.1, 0.005, -cfg.bodyHalfW,
+      -5.0, 0.005, cfg.bodyHalfW, 0.1, 0.005, cfg.bodyHalfW,
     ];
     const skidGeo = new LineSegmentsGeometry();
     skidGeo.setPositions(skidPos);
@@ -635,60 +639,125 @@ export class AutomobScene {
     this.skidMesh = skidMesh;
 
     // Motor bölmesi kamera hedefi (kaput açık inceleme modu için)
-    const e = car.cfg.engine;
+    const e = cfg.engine;
     this.bayTarget.set((e.x0 + e.x1) / 2 + 0.1, e.y1 + 0.05, 0);
 
+    // 5 ana arketip: akıcı X-Ray kabuk + otomatik CAD çizgiler + yüksek detaylı ortak mekanik şasi + 3B plaka
+    if (isCoreArchetype(body)) {
+      const shell = buildXRayShell(body, this.container, this.vehicleColorHex);
+      this.xrayShell = shell;
+      group.add(shell.group);
+      this.carMaterials.push(...shell.lineMaterials);
+      this.shellLineMats.push(...shell.shellLineMats);
+      for (const [id, rt] of shell.parts) {
+        this.partsRt.set(id, rt);
+      }
+      for (const [panelId, mesh] of shell.panelMeshes) {
+        mesh.visible = this.sceneMode === "body";
+        this.panelMeshes.set(panelId, mesh);
+      }
+
+      // Bakım bölgeleri (temiz hit küreleri + parlama sprite'ı; köşeli wireframe yok)
+      for (const def of this.defs) {
+        const glow = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.doneTex,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            opacity: 0.55,
+          }),
+        );
+        glow.scale.set(def.glowScale * 0.85, def.glowScale * 0.85, 1);
+        glow.visible = false;
+
+        const hitMeshes = def.hits.map((hd) => {
+          const m = new THREE.Mesh(
+            new THREE.SphereGeometry(hd.radius, 8, 8),
+            new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+          );
+          m.position.copy(hd.center).sub(def.anchor);
+          m.userData.region = def.id;
+          return m;
+        });
+
+        const compGroup = this.getCompGroup(def.id, group);
+        compGroup.add(glow, ...hitMeshes);
+
+        this.regions.set(def.id, {
+          def,
+          lines: null,
+          normalMat: null,
+          doneMat: null,
+          suggestMat: null,
+          hoverMat: null,
+          glow,
+          hitMeshes,
+        });
+        if (!this.modes.has(def.id)) this.modes.set(def.id, "off");
+      }
+
+      // Ortak yüksek detaylı mekanik şasi
+      const chassis = buildMechanicalChassis(cfg, (region) => this.getCompGroup(region, group));
+      this.mechanicalChassis = chassis;
+      group.add(chassis.group);
+      this.wheelMeshGroups.push(...chassis.wheelMeshGroups);
+      this.solidMats.push(...chassis.solidMats);
+
+      // 3B Türk plakası (ön ve arka tampon)
+      const plates = buildLicensePlatePair(shell.frontPlate, shell.rearPlate, this.plateText);
+      this.licensePlates = plates;
+      group.add(plates.group);
+
+      this.scene.add(group);
+      this.carGroup = group;
+      return;
+    }
+
+    // Legacy kasa tipleri (minibus/kamyon/otobus/tir/motor) için geriye dönük uyumluluk
+    const car = buildCarWireframe(body);
     const clsStyle: Record<1 | 2 | 3, { w: number; a: number }> = {
       1: { w: 2.0, a: 1.0 },
       2: { w: 1.3, a: 0.6 },
       3: { w: 1.0, a: 0.32 },
     };
 
-    // Sabit, boyanmayan çizgiler (iç mekân + mekanik)
     for (const c of [1, 2, 3] as const) {
       const { obj, mat } = this.makeLines(car.cls[c], PALETTE.schema, clsStyle[c].w, clsStyle[c].a, false);
       this.shellLineMats.push({ mat, baseOpacity: clsStyle[c].a });
       group.add(obj);
     }
 
-    // Boyanabilir sabit dış yüzey
-    this.paintMaterials.clear();
-    const zoneMats = (zone: PaintZone): LineMaterial[] => {
-      let m = this.paintMaterials.get(zone);
-      if (!m) { m = []; this.paintMaterials.set(zone, m); }
-      return m;
-    };
-    for (const zone of ["hood", "doors", "trunk", "body"] as PaintZone[]) {
-      const color = this.paintColors.get(zone) ?? PALETTE.schema;
+    for (const zone of ["hood", "doors", "trunk", "body"] as const) {
       for (const c of [1, 2, 3] as const) {
-        const { obj, mat } = this.makeLines(car.paint[zone][c], color, clsStyle[c].w, clsStyle[c].a, false);
+        const { obj, mat } = this.makeLines(car.paint[zone][c], PALETTE.schema, clsStyle[c].w, clsStyle[c].a, false);
         this.shellLineMats.push({ mat, baseOpacity: clsStyle[c].a });
         group.add(obj);
-        zoneMats(zone).push(mat);
       }
     }
 
-    // Açılır parçalar — her biri kendi pivotunda bir Group
-    this.partsRt.clear();
     for (const def of Object.values(car.parts)) {
       if (!def) continue;
       const pg = new THREE.Group();
       pg.position.set(def.pivot[0], def.pivot[1], def.pivot[2]);
-      const color = this.paintColors.get(def.paintZone) ?? PALETTE.schema;
       for (const c of [1, 2, 3] as const) {
-        const { obj, mat } = this.makeLines(def.cls[c], color, clsStyle[c].w, clsStyle[c].a, false);
+        const { obj, mat } = this.makeLines(def.cls[c], PALETTE.schema, clsStyle[c].w, clsStyle[c].a, false);
         this.shellLineMats.push({ mat, baseOpacity: clsStyle[c].a });
         pg.add(obj);
-        zoneMats(def.paintZone).push(mat);
       }
 
       group.add(pg);
       this.partsRt.set(def.id, {
-        def, group: pg, axis: new THREE.Vector3(...def.axis).normalize(), k: 0, open: false,
+        id: def.id,
+        label: def.label,
+        group: pg,
+        axis: new THREE.Vector3(...def.axis).normalize(),
+        maxAngle: def.maxAngle,
+        k: 0,
+        open: false,
       });
     }
 
-    // Bakım bölgeleri
     for (const def of this.defs) {
       const positions = car.regions[def.id];
       const normal = this.makeLines(positions, PALETTE.schema, 1.4, 0.55, false);
@@ -741,7 +810,6 @@ export class AutomobScene {
 
     this.buildVolumetricSolidMeshes(body, car, group);
 
-    // X-Ray soluklaştırma için solid mesh materyallerini (kaporta panelleri hariç) kaydet
     group.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       if (o.userData.panelId || o.userData.region) return;
@@ -749,7 +817,7 @@ export class AutomobScene {
       if (mat instanceof THREE.MeshStandardMaterial) {
         mat.transparent = true;
         const reg = this.findOwnerRegion(o);
-        this.solidMats.push({ mat, region: reg, baseOpacity: mat.opacity });
+        this.solidMats.push({ mat, region: reg, baseOpacity: mat.opacity, baseEmissive: mat.emissive.clone() });
       }
     });
 
@@ -1091,25 +1159,25 @@ export class AutomobScene {
     const doorFL = this.partsRt.get("doorFL");
     if (doorFL && frontDoorLen > 0.1) {
       const dGeo = new THREE.BoxGeometry(frontDoorLen, doorH, 0.05);
-      makePanelMesh("sol-on-kapi", dGeo, doorFL.group, [doorFL.def.hit.center[0], doorH / 2, 0]);
+      makePanelMesh("sol-on-kapi", dGeo, doorFL.group, [car.parts.doorFL!.hit.center[0], doorH / 2, 0]);
     }
 
     const doorFR = this.partsRt.get("doorFR");
     if (doorFR && frontDoorLen > 0.1) {
       const dGeo = new THREE.BoxGeometry(frontDoorLen, doorH, 0.05);
-      makePanelMesh("sag-on-kapi", dGeo, doorFR.group, [doorFR.def.hit.center[0], doorH / 2, 0]);
+      makePanelMesh("sag-on-kapi", dGeo, doorFR.group, [car.parts.doorFR!.hit.center[0], doorH / 2, 0]);
     }
 
     const doorRL = this.partsRt.get("doorRL");
     if (doorRL && rearDoorLen > 0.35) {
       const dGeo = new THREE.BoxGeometry(rearDoorLen, doorH, 0.05);
-      makePanelMesh("sol-arka-kapi", dGeo, doorRL.group, [doorRL.def.hit.center[0], doorH / 2, 0]);
+      makePanelMesh("sol-arka-kapi", dGeo, doorRL.group, [car.parts.doorRL!.hit.center[0], doorH / 2, 0]);
     }
 
     const doorRR = this.partsRt.get("doorRR");
     if (doorRR && rearDoorLen > 0.35) {
       const dGeo = new THREE.BoxGeometry(rearDoorLen, doorH, 0.05);
-      makePanelMesh("sag-arka-kapi", dGeo, doorRR.group, [doorRR.def.hit.center[0], doorH / 2, 0]);
+      makePanelMesh("sag-arka-kapi", dGeo, doorRR.group, [car.parts.doorRR!.hit.center[0], doorH / 2, 0]);
     }
 
     const roofWinMaxY = Math.max(...cfg.window.map((p) => p[1])) + 0.02;
@@ -1139,18 +1207,37 @@ export class AutomobScene {
 
   private disposeCar(): void {
     if (!this.carGroup) return;
-    this.carGroup.traverse((o) => {
-      if (o instanceof THREE.Mesh || o instanceof LineSegments2) o.geometry.dispose();
-      if (o instanceof THREE.Sprite) o.material.dispose();
-      if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
-    });
+    if (this.xrayShell || this.mechanicalChassis || this.licensePlates) {
+      // V2 modülleri kendi geometri/materyal/dokularını güvenle temizler
+      this.xrayShell?.dispose();
+      this.mechanicalChassis?.dispose();
+      this.licensePlates?.dispose();
+      this.xrayShell = null;
+      this.mechanicalChassis = null;
+      this.licensePlates = null;
+      if (this.skidMesh) this.skidMesh.geometry.dispose();
+      for (const rt of this.regions.values()) {
+        rt.glow.material.dispose();
+        for (const hm of rt.hitMeshes) {
+          hm.geometry.dispose();
+          (hm.material as THREE.Material).dispose();
+        }
+      }
+    } else {
+      this.carGroup.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof LineSegments2) o.geometry.dispose();
+        if (o instanceof THREE.Sprite) o.material.dispose();
+        if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
+      });
+    }
     for (const m of this.carMaterials) m.dispose();
     this.carMaterials = [];
-    this.paintMaterials.clear();
     this.scene.remove(this.carGroup);
     this.carGroup = null;
+    this.skidMesh = null;
     this.regions.clear();
     this.partsRt.clear();
+    this.panelMeshes.clear();
     this.compGroups.clear();
     this.shellLineMats = [];
     this.solidMats = [];
@@ -1293,22 +1380,47 @@ export class AutomobScene {
       }
     }
 
-    // 2. Yerinde X-Ray odaklanma yumuşak opaklık geçişi (parçalar yerinden kopmaz)
+    // 2. Yerinde X-Ray odaklanma ve Kaporta mod geçişi (parçalar yerinden kopmaz)
     const xSmooth = this.reduced ? 1 : 1 - Math.exp(-8 * dt);
     const hasFocus = this.focusedRegion !== null;
-    const shellGoal = hasFocus ? 0.16 : 1.0;
+    const isBodyMode = this.sceneMode === "body";
+    const shellGoal = isBodyMode ? 0.36 : hasFocus ? 0.18 : 1.0;
     for (const s of this.shellLineMats) {
       const targetOp = s.baseOpacity * shellGoal;
       s.mat.opacity += (targetOp - s.mat.opacity) * xSmooth;
     }
+    if (this.xrayShell) {
+      const glassGoal = isBodyMode ? 0.18 : hasFocus ? 0.22 : 1.0;
+      for (const sm of this.xrayShell.shaderMats) {
+        const cur = sm.mat.uniforms.uOpacity.value as number;
+        sm.mat.uniforms.uOpacity.value = cur + (sm.baseOpacity * glassGoal - cur) * xSmooth;
+      }
+    }
+    const pulse = this.reduced ? 0.85 : 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t / 350));
     for (const s of this.solidMats) {
-      const active =
-        !hasFocus || (s.region !== null && (s.region === this.focusedRegion || s.region === this.hoveredRegion));
-      const mult = active ? 1.0 : s.region === null ? 0.16 : 0.22;
+      const mode = s.region ? this.modes.get(s.region) ?? "off" : "off";
+      const isFocusedOrHover = s.region !== null && (s.region === this.focusedRegion || s.region === this.hoveredRegion);
+      const active = !hasFocus || isFocusedOrHover;
+      const mult = isBodyMode ? 0.36 : active ? 1.0 : s.region === null ? 0.14 : 0.18;
       const targetOp = s.baseOpacity * mult;
       s.mat.opacity += (targetOp - s.mat.opacity) * xSmooth;
+
+      if (isFocusedOrHover && !isBodyMode) {
+        s.mat.emissive.setHex(0x6b4f00);
+        s.mat.emissiveIntensity = 0.72;
+      } else if (mode === "done" && !isBodyMode) {
+        s.mat.emissive.setHex(0x6a4300);
+        s.mat.emissiveIntensity = 0.52;
+      } else if (mode === "suggest" && !isBodyMode) {
+        s.mat.emissive.setHex(0x804f0a);
+        s.mat.emissiveIntensity = 0.45 * pulse;
+      } else {
+        s.mat.emissive.copy(s.baseEmissive);
+        s.mat.emissiveIntensity = 0;
+      }
     }
     for (const [rId, rt] of this.regions) {
+      if (!rt.normalMat) continue;
       const active = !hasFocus || rId === this.focusedRegion || rId === this.hoveredRegion;
       const targetOp = active ? 0.55 : 0.18;
       rt.normalMat.opacity += (targetOp - rt.normalMat.opacity) * xSmooth;
@@ -1322,7 +1434,7 @@ export class AutomobScene {
         rt.k += (goal - rt.k) * (this.reduced ? 1 : partSmooth);
         if (Math.abs(rt.k - goal) <= 0.0015) rt.k = goal;
         const s = rt.k * rt.k * (3 - 2 * rt.k); // smoothstep
-        rt.group.setRotationFromAxisAngle(rt.axis, rt.def.maxAngle * s);
+        rt.group.setRotationFromAxisAngle(rt.axis, rt.maxAngle * s);
       }
     }
 
@@ -1338,8 +1450,8 @@ export class AutomobScene {
     for (const rt of this.regions.values()) {
       if ((this.modes.get(rt.def.id) ?? "off") !== "suggest") continue;
       const a = this.reduced ? 0.85 : 0.6 + 0.35 * (0.5 + 0.5 * Math.sin(t / 350));
-      rt.suggestMat.opacity = a;
-      (rt.glow.material as THREE.SpriteMaterial).opacity = this.reduced ? 0.7 : a * 0.9;
+      if (rt.suggestMat) rt.suggestMat.opacity = a;
+      (rt.glow.material as THREE.SpriteMaterial).opacity = this.reduced ? 0.6 : a * 0.68;
     }
 
     this.renderer.render(this.scene, this.camera);
