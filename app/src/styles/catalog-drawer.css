@@ -1,0 +1,235 @@
+/* ---------- Yerleşik Katalog Çekmecesi (Sağ sütun) ---------- */
+.catalog-drawer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border-color: rgba(245, 201, 62, 0.4);
+}
+
+.catalog-drawer.hidden {
+  display: none;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.drawer-title-wrap {
+  min-width: 0;
+}
+
+.drawer-back {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--schema);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drawer-back:hover {
+  text-decoration: underline;
+}
+
+.drawer-title {
+  font-family: var(--font-display);
+  font-size: 18.5px;
+  font-weight: 600;
+  margin: 4px 0 0;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 22px;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.modal-close:hover {
+  color: var(--text);
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 16px 12px;
+  overflow-y: auto;
+}
+
+.cat-group-label {
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  font-weight: 600;
+  margin: 12px 0 6px;
+}
+
+.cat-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 9px 11px;
+  margin: 5px 0;
+  cursor: pointer;
+  color: var(--text);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.cat-row:hover {
+  border-color: var(--muted);
+}
+
+.cat-check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 5px;
+  border: 1.5px solid var(--muted-2);
+  position: relative;
+}
+
+.cat-row.selected {
+  border-color: var(--schema);
+  background: rgba(245, 201, 62, 0.12);
+}
+
+.cat-row.selected .cat-check {
+  background: var(--schema);
+  border-color: var(--schema);
+}
+
+.cat-row.selected .cat-check::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #14181f;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.cat-name {
+  flex: 1;
+  font-size: 13.5px;
+}
+
+.cat-price {
+  font-family: var(--font-data);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cat-row.in-cart {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.cat-row.in-cart .cat-price {
+  color: var(--ok);
+}
+
+.cat-row:focus-visible {
+  outline: 2px solid var(--schema);
+  outline-offset: 1px;
+}
+
+.drawer-foot {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.durum-toggle {
+  display: flex;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.durum-toggle button {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12.5px;
+  padding: 6px 11px;
+  border-radius: 6px;
+}
+
+.durum-toggle button.active {
+  background: var(--card-2);
+  color: var(--changed);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.chip-btn {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 7px 11px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.chip-btn:hover {
+  color: var(--text);
+}
+
+.chip-btn.has {
+  color: var(--changed);
+  border-color: rgba(185, 121, 10, 0.4);
+}
+
+.note-input {
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+}
+
+.note-input::placeholder {
+  color: var(--muted-2);
+}
+
+.note-input:focus-visible {
+  outline: 2px solid var(--schema);
+  outline-offset: -2px;
+}
