@@ -468,6 +468,8 @@ button {
   border-radius: 999px;
   padding: 3px 9px;
   background: var(--panel);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .api-dot {
@@ -1687,11 +1689,13 @@ button {
   align-items: center;
   gap: 8px;
   padding-left: 4px;
+  flex-shrink: 0;
 }
 
 .user-name {
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .user-role {
@@ -1806,6 +1810,46 @@ button {
   .app {
     height: auto;
     min-height: 100svh;
+  }
+
+  .bar.top {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .bar.top .tabs {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .bar.top .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bar.top .tab {
+    padding: 6px 12px;
+    font-size: 13px;
+    flex: 0 0 auto;
+  }
+
+  .bar.top .car-id {
+    gap: 6px;
+  }
+
+  .bar.bottom {
+    height: auto;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .plate {
+    font-size: 12.5px;
+    padding: 4px 8px 4px 19px;
   }
 
   .view.service,
