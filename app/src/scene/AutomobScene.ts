@@ -11,49 +11,11 @@ import {
   getRegionDefs, createGlowTexture, MODE_COLOR, MODE_GLOW,
   type RegionDef, type RegionMode,
 } from "./regions";
-import { Callouts } from "./callouts";
+import { SmartPins } from "./smartPins";
 import { PALETTE } from "./palette";
-import { openCatalog } from "../ui/catalogModal";
 
 export type ViewName = "yan" | "on" | "ust" | "orbit" | "motorBay";
-
-const REGION_DIAGNOSTICS: Record<RegionId, { title: string; icon: string; desc: string }> = {
-  motor: {
-    title: "MOTOR & SOĞUTMA BLOKU",
-    icon: "⚙️",
-    desc: "Silindir kapağı, emme manifoldu ve radyatör bloğu 3B görünümü. Yağ seviyesi, triger kayışı ve soğutma suyu sıvı analizi.",
-  },
-  fren: {
-    title: "FREN SİSTEMİ & HİDROLİK",
-    icon: "🛑",
-    desc: "Hava kanallı ön/arka fren diskleri, kaliper pabuçları ve fren hidroliği. Balata aşınma derinliği ve hidrolik basınç testi.",
-  },
-  amortisor: {
-    title: "SÜSPANSİYON & YAYLAR",
-    icon: "🌀",
-    desc: "Ön kule takozları, arka amortisör kovanları ve helezon yaylar. Darbe sönümleme performansı ve yağ sızıntı denetimi.",
-  },
-  lastik: {
-    title: "LASTİK & ALAŞIM JANTLAR",
-    icon: "🛞",
-    desc: "Performans kauçuk lastik kovanları ve hafif alaşım jantlar. Diş derinliği, hava basıncı ve rot-balans ayarı.",
-  },
-  elektrik: {
-    title: "AKÜ & ŞARJ DEVRESİ",
-    icon: "⚡",
-    desc: "12V starter akü ünitesi, ana sigorta kutusu ve alternatör. Voltaj kararlılığı ve şarj kapasitesi analizi.",
-  },
-  egzoz: {
-    title: "EGZOZ SİSTEMİ & EMİSYON",
-    icon: "💨",
-    desc: "Paslanmaz çelik egzoz manifold boruları, susturucu ve katalizör. Emisyon ve gaz kaçak denetimi.",
-  },
-  klima: {
-    title: "KLİMA & İKLİMLENDİRME",
-    icon: "❄️",
-    desc: "R134a/R1234yf kompresör pompası, kondenser radyatörü ve polen filtresi. Soğutma verimi ve gaz devresi testi.",
-  },
-};
+export type SceneMode = "mechanical" | "body";
 
 interface ViewDef {
   azimuth: number;
@@ -61,7 +23,7 @@ interface ViewDef {
   /** Verilmezse mevcut uzaklık korunur */
   radius?: number;
   /** Verilmezse aracın merkezi hedeflenir */
-  target?: "car" | "bay";
+  target?: "car" | "bay" | THREE.Vector3;
   /** Bu görünüme geçerken kaputu otomatik aç */
   openHood?: boolean;
 }
@@ -81,6 +43,7 @@ interface RegionRuntime {
   normalMat: LineMaterial;
   doneMat: LineMaterial;
   suggestMat: LineMaterial;
+  hoverMat: LineMaterial;
   glow: THREE.Sprite;
   hitMeshes: THREE.Mesh[];
 }
@@ -95,8 +58,14 @@ interface PartRuntime {
 }
 
 export class AutomobScene {
-  /** 3D'de bakım bölgesine tıklanınca — aç/kapat kararı dışarıda verilir. */
-  onRegionClicked?: (id: RegionId) => void;
+  /** Pin veya 3B bölge tıklandığında tetiklenir. */
+  onRegionSelected?: (id: RegionId) => void;
+  /** X-Ray odak değiştiğinde tetiklenir. */
+  onFocusChanged?: (id: RegionId | null) => void;
+  /** Kaporta modunda 3B panele tıklandığında tetiklenir. */
+  onBodyPanelClicked?: (panelId: string) => void;
+  /** Kaporta modunda hover etiketi metni sağlar. */
+  getPanelTooltip?: (panelId: string) => string;
   /** Açılır parçaya (kaput/kapı/bagaj) tıklanınca — durum zaten değişmiş olur. */
   onPartToggled?: (id: OpenablePart, open: boolean) => void;
   onViewInterrupted?: () => void;
@@ -105,14 +74,15 @@ export class AutomobScene {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private callouts: Callouts;
+  private pins: SmartPins;
   private carGroup: THREE.Group | null = null;
   private carMaterials: LineMaterial[] = [];
+  private shellLineMats: { mat: LineMaterial; baseOpacity: number }[] = [];
+  private solidMats: { mat: THREE.MeshStandardMaterial; region: RegionId | null; baseOpacity: number }[] = [];
   private paintMaterials = new Map<PaintZone, LineMaterial[]>();
   private paintColors = new Map<PaintZone, number>();
   private regions = new Map<RegionId, RegionRuntime>();
   private partsRt = new Map<OpenablePart, PartRuntime>();
-  private partHits: THREE.Mesh[] = [];
   private modes = new Map<RegionId, RegionMode>();
   private defs: RegionDef[] = [];
   private doneTex = createGlowTexture(MODE_GLOW.done);
@@ -133,10 +103,10 @@ export class AutomobScene {
 
   private compGroups = new Map<RegionId, THREE.Group>();
   private wheelMeshGroups: THREE.Group[] = [];
-  private activeInspectRegion: RegionId | null = null;
-  public onInspectRegionChanged?: (id: RegionId | null) => void;
-  public get activeRegion(): RegionId | null { return this.activeInspectRegion; }
-  private hudCardEl: HTMLElement | null = null;
+  private sceneMode: SceneMode = "mechanical";
+  private focusedRegion: RegionId | null = null;
+  private hoveredRegion: RegionId | null = null;
+  private hoveredPanelId: string | null = null;
   private driveInAnim = { active: true, startTime: 0, duration: 2400, startX: -12.0 };
   private skidMesh: LineSegments2 | null = null;
   private currentWheelR = 0.34;
@@ -144,6 +114,8 @@ export class AutomobScene {
   private lastFrameTime = 0;
   private lastPanelStates: Record<string, { state: string }> = {};
   private readonly canEdit: boolean;
+
+  public get activeRegion(): RegionId | null { return this.focusedRegion; }
 
   constructor(
     private container: HTMLElement,
@@ -211,12 +183,20 @@ export class AutomobScene {
     shadowMesh.receiveShadow = true;
     this.scene.add(shadowMesh);
 
-    this.callouts = new Callouts(container, overlayCanvas);
-    this.initHudCard();
+    this.pins = new SmartPins(container, overlayCanvas);
+    this.pins.onPinHover = (id) => this.setHoveredRegion(id);
+    this.pins.onPinClick = (id) => this.selectRegion(id);
     this.buildCar(body, true);
 
     glCanvas.addEventListener("pointerdown", (e) => {
       this.downAt = { x: e.clientX, y: e.clientY };
+    });
+    glCanvas.addEventListener("pointermove", (e) => this.onPointerMove(e, glCanvas));
+    glCanvas.addEventListener("pointerleave", () => {
+      this.setHoveredRegion(null);
+      this.setHoveredPanel(null);
+      this.pins.setBodyHoverLabel(null);
+      glCanvas.style.cursor = "";
     });
     glCanvas.addEventListener("pointerup", (e) => {
       if (!this.downAt) return;
@@ -230,86 +210,80 @@ export class AutomobScene {
     this.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
-  // ---------- 3B Teşhis & Parça Yükseltme API ----------
+  // ---------- Mod Ayrımı, Hover ve Yerinde X-Ray Odaklanma ----------
 
-  private initHudCard(): void {
-    let card = this.container.querySelector<HTMLElement>(".inspect-hud-card");
-    if (!card) {
-      card = document.createElement("div");
-      card.className = "inspect-hud-card hidden";
-      card.innerHTML = `
-        <div class="inspect-hud-header">
-          <div class="inspect-hud-title">
-            <span class="hud-icon">⚙️</span>
-            <span class="hud-name">PARÇA TEŞHİSİ</span>
-          </div>
-          <button class="inspect-hud-close" type="button" title="Kapat">✕</button>
-        </div>
-        <div class="inspect-status-pill ok">● SAĞLIKLI</div>
-        <div class="inspect-hud-body">Sistem teşhisi yapılıyor...</div>
-        <div class="inspect-hud-actions">
-          ${this.canEdit ? '<button class="btn-cat" type="button">🛒 KATALOĞU AÇ</button>' : ""}
-          <button class="btn-drop" type="button">⬇ YERİNE İNDİR</button>
-        </div>
-      `;
-      this.container.appendChild(card);
-
-      card.querySelector(".inspect-hud-close")?.addEventListener("click", () => {
-        this.inspectRegion(null);
-      });
-      card.querySelector(".btn-drop")?.addEventListener("click", () => {
-        this.inspectRegion(null);
-      });
-      card.querySelector(".btn-cat")?.addEventListener("click", () => {
-        if (this.canEdit && this.activeInspectRegion) {
-          openCatalog(this.activeInspectRegion);
-        }
-      });
-    }
-    this.hudCardEl = card;
-  }
-
-  public inspectRegion(id: RegionId | null): void {
-    if (this.activeInspectRegion === id) {
-      this.activeInspectRegion = null;
+  public setSceneMode(mode: SceneMode): void {
+    if (this.sceneMode === mode) return;
+    this.sceneMode = mode;
+    if (mode === "body") {
+      this.setHoveredRegion(null);
+      this.focusRegion(null, { resetCamera: false });
     } else {
-      this.activeInspectRegion = id;
-      if (id === "motor") {
-        const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
-        this.setPartOpen(engineCover, true);
-        this.onPartToggled?.(engineCover, true);
-      }
+      this.setHoveredPanel(null);
+      this.pins.setBodyHoverLabel(null);
     }
-    if (this.onInspectRegionChanged) this.onInspectRegionChanged(this.activeInspectRegion);
-    this.updateHudCard();
+    for (const mesh of this.panelMeshes.values()) {
+      mesh.visible = mode === "body";
+    }
   }
 
-  public updateHudCard(): void {
-    if (!this.hudCardEl) return;
-    if (!this.activeInspectRegion) {
-      this.hudCardEl.classList.add("hidden");
-      return;
+  public getSceneMode(): SceneMode {
+    return this.sceneMode;
+  }
+
+  public selectRegion(id: RegionId): void {
+    this.focusRegion(id);
+    this.onRegionSelected?.(id);
+  }
+
+  public focusRegion(id: RegionId | null, opts?: { resetCamera?: boolean }): void {
+    const changed = this.focusedRegion !== id;
+    this.focusedRegion = id;
+    if (id !== null) {
+      const def = this.defs.find((d) => d.id === id);
+      if (def) {
+        if (id === "motor" || id === "elektrik" || id === "klima") {
+          const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
+          if (!this.isPartOpen(engineCover)) {
+            this.setPartOpen(engineCover, true);
+            this.onPartToggled?.(engineCover, true);
+          }
+        }
+        const targetVec = this.carTarget.clone().lerp(def.pinAnchor, 0.55);
+        this.startTween({
+          azimuth: def.view.azimuth,
+          polar: def.view.polar,
+          radius: def.focusRadius,
+          target: targetVec,
+        });
+      }
+    } else if (opts?.resetCamera !== false) {
+      this.startTween({ ...VIEWS.orbit, radius: 7.2 });
     }
+    this.refreshAllRegionVisuals();
+    if (changed) this.onFocusChanged?.(this.focusedRegion);
+  }
 
-    const diag = REGION_DIAGNOSTICS[this.activeInspectRegion];
-    if (!diag) return;
+  private setHoveredRegion(id: RegionId | null): void {
+    if (this.hoveredRegion === id) return;
+    const prev = this.hoveredRegion;
+    this.hoveredRegion = id;
+    if (prev) this.applyRegionVisual(prev, this.getMode(prev));
+    if (id) this.applyRegionVisual(id, this.getMode(id));
+  }
 
-    const iconEl = this.hudCardEl.querySelector(".hud-icon");
-    const nameEl = this.hudCardEl.querySelector(".hud-name");
-    const pillEl = this.hudCardEl.querySelector<HTMLElement>(".inspect-status-pill");
-    const bodyEl = this.hudCardEl.querySelector(".inspect-hud-body");
-
-    if (iconEl) iconEl.textContent = diag.icon;
-    if (nameEl) nameEl.textContent = diag.title;
-    if (bodyEl) bodyEl.textContent = diag.desc;
-
-    const mode = this.getMode(this.activeInspectRegion);
-    if (pillEl) {
-      pillEl.className = "inspect-status-pill " + (mode === "done" ? "done" : mode === "suggest" ? "suggest" : "ok");
-      pillEl.textContent = mode === "done" ? "● İŞLEM YAPILDI (DEĞİŞTİ)" : mode === "suggest" ? "⚠️ BAKIM ÖNERİLİYOR" : "✓ SİSTEM SAĞLIKLI";
+  private setHoveredPanel(panelId: string | null): void {
+    if (this.hoveredPanelId === panelId) return;
+    const prev = this.hoveredPanelId;
+    this.hoveredPanelId = panelId;
+    if (prev) {
+      const m = this.panelMeshes.get(prev)?.material as THREE.MeshStandardMaterial | undefined;
+      if (m) m.emissive.setHex(0x000000);
     }
-
-    this.hudCardEl.classList.remove("hidden");
+    if (panelId) {
+      const m = this.panelMeshes.get(panelId)?.material as THREE.MeshStandardMaterial | undefined;
+      if (m) m.emissive.setHex(0x3a2a00);
+    }
   }
 
   private getCompGroup(id: RegionId, parentGroup: THREE.Group): THREE.Group {
@@ -333,10 +307,10 @@ export class AutomobScene {
   public setPanelStateColors(panelStates: Record<string, { state: string }>): void {
     this.lastPanelStates = panelStates;
     const COLOR_MAP: Record<string, number> = {
-      degisen: 0xEF4444,     // Kırmızı
-      boyali: 0xD2B48C,      // Hafif Açık Kahverengi (Tan / Light Brown)
+      degisen: 0xEF4444,        // Kırmızı
+      boyali: 0xD2B48C,         // Hafif Açık Kahverengi (Tan / Light Brown)
       "lokal-boyali": 0xF59E0B, // Amber / Sarı
-      orijinal: 0x475569,    // Nötr Gövde
+      orijinal: 0x475569,       // Nötr Gövde
     };
 
     for (const [panelId, mesh] of this.panelMeshes) {
@@ -345,7 +319,7 @@ export class AutomobScene {
       const hex = COLOR_MAP[st] ?? COLOR_MAP.orijinal;
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mat.color.setHex(hex);
-      mat.opacity = st === "orijinal" ? 0.45 : 0.88;
+      mat.opacity = st === "orijinal" ? 0.48 : 0.88;
       mat.needsUpdate = true;
     }
   }
@@ -357,30 +331,45 @@ export class AutomobScene {
   private applyRegionVisual(id: RegionId, mode: RegionMode): void {
     const rt = this.regions.get(id);
     if (!rt) return;
-    rt.lines.material =
-      mode === "done" ? rt.doneMat : mode === "suggest" ? rt.suggestMat : rt.normalMat;
-    rt.glow.visible = mode !== "off";
-    if (mode !== "off") {
+    const isHighlighted = this.hoveredRegion === id || this.focusedRegion === id;
+    if (mode === "done") {
+      rt.lines.material = rt.doneMat;
+    } else if (mode === "suggest") {
+      rt.lines.material = rt.suggestMat;
+    } else if (isHighlighted) {
+      rt.lines.material = rt.hoverMat;
+    } else {
+      rt.lines.material = rt.normalMat;
+    }
+    const showGlow = mode !== "off" || isHighlighted;
+    rt.glow.visible = showGlow;
+    if (showGlow) {
       const m = rt.glow.material as THREE.SpriteMaterial;
-      m.map = mode === "done" ? this.doneTex : this.suggestTex;
-      m.opacity = 0.85;
+      m.map = mode === "suggest" ? this.suggestTex : this.doneTex;
+      m.opacity = isHighlighted ? 0.95 : 0.78;
       m.needsUpdate = true;
+    }
+  }
+
+  private refreshAllRegionVisuals(): void {
+    for (const id of this.regions.keys()) {
+      this.applyRegionVisual(id, this.getMode(id));
     }
   }
 
   setRegionMode(id: RegionId, mode: RegionMode): void {
     this.modes.set(id, mode);
     this.applyRegionVisual(id, mode);
-    if (this.activeInspectRegion === id) this.updateHudCard();
   }
 
   setBodyType(body: BodyType): void {
     const savedModes = new Map(this.modes);
     const savedOpen = new Map<OpenablePart, boolean>();
     for (const [id, rt] of this.partsRt) savedOpen.set(id, rt.open);
-    this.activeInspectRegion = null;
-    this.updateHudCard();
-    this.onInspectRegionChanged?.(null);
+    this.hoveredRegion = null;
+    this.hoveredPanelId = null;
+    this.pins.setBodyHoverLabel(null);
+    this.focusRegion(null, { resetCamera: false });
     this.disposeCar();
     this.buildCar(body, false);
     for (const [id, m] of savedModes) this.setRegionMode(id, m);
@@ -429,7 +418,7 @@ export class AutomobScene {
   }
 
   setLabelText(id: RegionId, sub: string): void {
-    this.callouts.setLabelText(id, sub);
+    this.pins.setLabelText(id, sub);
   }
 
   setView(name: ViewName): void {
@@ -447,14 +436,7 @@ export class AutomobScene {
 
   /** Zaman çizelgesinden bölgeye kamera uçuşu. */
   flyToRegion(id: RegionId): void {
-    const def = this.defs.find((d) => d.id === id);
-    if (!def) return;
-    // Motor bölgesi kapak altında — oraya uçarken kapağı da aç ki içi görünsün.
-    if (id === "motor") {
-      const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
-      this.setPartOpen(engineCover, true);
-    }
-    this.startTween({ azimuth: def.view.azimuth, polar: def.view.polar, target: "car" });
+    this.focusRegion(id);
   }
 
   /**
@@ -463,22 +445,27 @@ export class AutomobScene {
    */
   captureReport(modes: ReadonlyMap<RegionId, RegionMode>): string {
     const prevModes = new Map(this.modes);
+    const prevFocused = this.focusedRegion;
+    const prevHovered = this.hoveredRegion;
     const prevPos = this.camera.position.clone();
     const prevTarget = this.target.clone();
     const prevCarX = this.carGroup?.position.x ?? 0;
     const prevCarRotZ = this.carGroup?.rotation.z ?? 0;
-    const prevCompPos = new Map<RegionId, { y: number; rotY: number }>();
+    const prevPanelVis = new Map<string, boolean>();
 
     if (this.carGroup) {
       this.carGroup.position.x = 0;
       this.carGroup.rotation.z = 0;
     }
-    for (const [rId, cg] of this.compGroups) {
-      prevCompPos.set(rId, { y: cg.position.y, rotY: cg.rotation.y });
-      const def = this.defs.find((d) => d.id === rId);
-      cg.position.y = def ? def.anchor.y : 0;
-      cg.rotation.y = 0;
+    for (const [pid, mesh] of this.panelMeshes) {
+      prevPanelVis.set(pid, mesh.visible);
+      mesh.visible = false;
     }
+
+    this.focusedRegion = null;
+    this.hoveredRegion = null;
+    for (const s of this.shellLineMats) s.mat.opacity = s.baseOpacity;
+    for (const s of this.solidMats) s.mat.opacity = s.baseOpacity;
 
     this.target.copy(this.carTarget);
     this.applySpherical(VIEWS.orbit.azimuth, VIEWS.orbit.polar, 7.4);
@@ -491,19 +478,18 @@ export class AutomobScene {
 
     // geri al
     this.renderer.setClearColor(0x000000, 0);
+    this.focusedRegion = prevFocused;
+    this.hoveredRegion = prevHovered;
     for (const id of ALL_REGION_IDS) {
       this.applyRegionVisual(id, prevModes.get(id) ?? "off");
+    }
+    for (const [pid, vis] of prevPanelVis) {
+      const m = this.panelMeshes.get(pid);
+      if (m) m.visible = vis;
     }
     if (this.carGroup) {
       this.carGroup.position.x = prevCarX;
       this.carGroup.rotation.z = prevCarRotZ;
-    }
-    for (const [rId, st] of prevCompPos) {
-      const cg = this.compGroups.get(rId);
-      if (cg) {
-        cg.position.y = st.y;
-        cg.rotation.y = st.rotY;
-      }
     }
     this.target.copy(prevTarget);
     this.camera.position.copy(prevPos);
@@ -513,20 +499,14 @@ export class AutomobScene {
     return url;
   }
 
-  /** Üst araç çubuklarının yüksekliğine göre etiket ve HUD kartı üst boşluğunu günceller. */
+  /** Üst araç çubuklarının yüksekliğine göre etiket üst boşluğunu günceller. */
   public syncOverlayLayout(): void {
     const partsBox = this.container.querySelector<HTMLElement>("#parts-box");
-    const inspectBox = this.container.querySelector<HTMLElement>("#inspect-box");
     const topLeft =
       partsBox && !partsBox.hidden && partsBox.offsetHeight > 0
         ? partsBox.offsetTop + partsBox.offsetHeight + 12
         : 14;
-    const topRight =
-      inspectBox && !inspectBox.hidden && inspectBox.offsetHeight > 0
-        ? inspectBox.offsetTop + inspectBox.offsetHeight + 12
-        : 14;
     this.container.style.setProperty("--hud-top-left", `${topLeft}px`);
-    this.container.style.setProperty("--hud-top-right", `${topRight}px`);
   }
 
   // ---------- Kurulum ----------
@@ -539,7 +519,12 @@ export class AutomobScene {
 
   private startTween(v: ViewDef): void {
     this.lastInteract = performance.now();
-    const tg1 = v.target === "bay" ? this.bayTarget : this.carTarget;
+    const tg1 =
+      v.target instanceof THREE.Vector3
+        ? v.target
+        : v.target === "bay"
+          ? this.bayTarget
+          : this.carTarget;
     const r1 = v.radius ?? this.radius();
     if (this.reduced) {
       this.target.copy(tg1);
@@ -605,6 +590,8 @@ export class AutomobScene {
     const group = new THREE.Group();
 
     this.compGroups.clear();
+    this.shellLineMats = [];
+    this.solidMats = [];
     this.wheelMeshGroups = [];
     this.driveInAnim = {
       active: animateDriveIn && !this.reduced,
@@ -645,7 +632,8 @@ export class AutomobScene {
 
     // Sabit, boyanmayan çizgiler (iç mekân + mekanik)
     for (const c of [1, 2, 3] as const) {
-      const { obj } = this.makeLines(car.cls[c], PALETTE.schema, clsStyle[c].w, clsStyle[c].a, false);
+      const { obj, mat } = this.makeLines(car.cls[c], PALETTE.schema, clsStyle[c].w, clsStyle[c].a, false);
+      this.shellLineMats.push({ mat, baseOpacity: clsStyle[c].a });
       group.add(obj);
     }
 
@@ -660,6 +648,7 @@ export class AutomobScene {
       const color = this.paintColors.get(zone) ?? PALETTE.schema;
       for (const c of [1, 2, 3] as const) {
         const { obj, mat } = this.makeLines(car.paint[zone][c], color, clsStyle[c].w, clsStyle[c].a, false);
+        this.shellLineMats.push({ mat, baseOpacity: clsStyle[c].a });
         group.add(obj);
         zoneMats(zone).push(mat);
       }
@@ -667,7 +656,6 @@ export class AutomobScene {
 
     // Açılır parçalar — her biri kendi pivotunda bir Group
     this.partsRt.clear();
-    this.partHits = [];
     for (const def of Object.values(car.parts)) {
       if (!def) continue;
       const pg = new THREE.Group();
@@ -675,18 +663,10 @@ export class AutomobScene {
       const color = this.paintColors.get(def.paintZone) ?? PALETTE.schema;
       for (const c of [1, 2, 3] as const) {
         const { obj, mat } = this.makeLines(def.cls[c], color, clsStyle[c].w, clsStyle[c].a, false);
+        this.shellLineMats.push({ mat, baseOpacity: clsStyle[c].a });
         pg.add(obj);
         zoneMats(def.paintZone).push(mat);
       }
-      // Tıklama kutusu — parça ile birlikte döner
-      const hit = new THREE.Mesh(
-        new THREE.BoxGeometry(def.hit.half[0] * 2, def.hit.half[1] * 2, def.hit.half[2] * 2),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-      );
-      hit.position.set(def.hit.center[0], def.hit.center[1], def.hit.center[2]);
-      hit.userData.part = def.id;
-      pg.add(hit);
-      this.partHits.push(hit);
 
       group.add(pg);
       this.partsRt.set(def.id, {
@@ -700,6 +680,7 @@ export class AutomobScene {
       const normal = this.makeLines(positions, PALETTE.schema, 1.4, 0.55, false);
       const doneMat = this.makeLineMaterial(MODE_COLOR.done, 2.4, 0.95, false);
       const suggestMat = this.makeLineMaterial(MODE_COLOR.suggest, 2.4, 0.95, true);
+      const hoverMat = this.makeLineMaterial(0xffe066, 2.8, 1.0, false);
 
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -737,6 +718,7 @@ export class AutomobScene {
         normalMat: normal.mat,
         doneMat,
         suggestMat,
+        hoverMat,
         glow,
         hitMeshes,
       });
@@ -745,8 +727,31 @@ export class AutomobScene {
 
     this.buildVolumetricSolidMeshes(body, car, group);
 
+    // X-Ray soluklaştırma için solid mesh materyallerini (kaporta panelleri hariç) kaydet
+    group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      if (o.userData.panelId || o.userData.region) return;
+      const mat = o.material;
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.transparent = true;
+        const reg = this.findOwnerRegion(o);
+        this.solidMats.push({ mat, region: reg, baseOpacity: mat.opacity });
+      }
+    });
+
     this.scene.add(group);
     this.carGroup = group;
+  }
+
+  private findOwnerRegion(obj: THREE.Object3D): RegionId | null {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      for (const [rId, cg] of this.compGroups) {
+        if (cur === cg) return rId;
+      }
+      cur = cur.parent;
+    }
+    return null;
   }
 
   private buildVolumetricSolidMeshes(body: BodyType, car: ReturnType<typeof buildCarWireframe>, group: THREE.Group): void {
@@ -1032,6 +1037,8 @@ export class AutomobScene {
         color: 0x475569, metalness: 0.35, roughness: 0.3, transparent: true, opacity: 0.65,
       });
       const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = this.sceneMode === "body";
+      mesh.userData.panelId = id;
       if (pos) mesh.position.set(pos[0], pos[1], pos[2]);
       if (rotZ !== 0) mesh.rotation.z = rotZ;
       parent.add(mesh);
@@ -1130,34 +1137,86 @@ export class AutomobScene {
     this.carGroup = null;
     this.regions.clear();
     this.partsRt.clear();
-    this.partHits = [];
     this.compGroups.clear();
+    this.shellLineMats = [];
+    this.solidMats = [];
     this.wheelMeshGroups = [];
   }
 
-  private pick(e: PointerEvent): void {
+  private setNdcFromEvent(e: PointerEvent): THREE.Vector2 {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
+    return new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     );
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const regionMeshes = [...this.regions.values()].flatMap((r) => r.hitMeshes);
-    const partHit = this.raycaster.intersectObjects(this.partHits, false)[0];
-    const regionHit = this.raycaster.intersectObjects(regionMeshes, false)[0];
+  }
 
-    if (partHit) {
-      const partId = partHit.object.userData.part as OpenablePart;
-      const closedCoversAll = !this.isPartOpen(partId);
-      if (closedCoversAll || !regionHit || partHit.distance <= regionHit.distance) {
-        const open = this.togglePart(partId);
-        this.onPartToggled?.(partId, open);
-        return;
-      }
+  private onPointerMove(e: PointerEvent, glCanvas: HTMLCanvasElement): void {
+    if (this.downAt && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) >= 4) {
+      this.setHoveredRegion(null);
+      this.setHoveredPanel(null);
+      this.pins.setBodyHoverLabel(null);
+      return;
     }
+
+    this.raycaster.setFromCamera(this.setNdcFromEvent(e), this.camera);
+
+    if (this.sceneMode === "body") {
+      const panels = [...this.panelMeshes.values()].filter((m) => m.visible);
+      const hit = this.raycaster.intersectObjects(panels, false)[0];
+      if (hit) {
+        const panelId = hit.object.userData.panelId as string;
+        this.setHoveredPanel(panelId);
+        const rect = this.container.getBoundingClientRect();
+        this.pins.setBodyHoverLabel(
+          this.getPanelTooltip?.(panelId) ?? panelId,
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+        );
+        glCanvas.style.cursor = this.canEdit ? "pointer" : "";
+      } else {
+        this.setHoveredPanel(null);
+        this.pins.setBodyHoverLabel(null);
+        glCanvas.style.cursor = "";
+      }
+      return;
+    }
+
+    const regionMeshes = [...this.regions.values()].flatMap((r) => r.hitMeshes);
+    const regionHit = this.raycaster.intersectObjects(regionMeshes, false)[0];
     if (regionHit) {
       const rId = regionHit.object.userData.region as RegionId;
-      this.inspectRegion(rId);
+      this.setHoveredRegion(rId);
+      glCanvas.style.cursor = "pointer";
+    } else {
+      this.setHoveredRegion(null);
+      glCanvas.style.cursor = "";
+    }
+  }
+
+  private pick(e: PointerEvent): void {
+    this.raycaster.setFromCamera(this.setNdcFromEvent(e), this.camera);
+
+    if (this.sceneMode === "body") {
+      const panels = [...this.panelMeshes.values()].filter((m) => m.visible);
+      const hit = this.raycaster.intersectObjects(panels, false)[0];
+      if (hit && this.canEdit) {
+        const panelId = hit.object.userData.panelId as string;
+        this.onBodyPanelClicked?.(panelId);
+      }
+      return;
+    }
+
+    const regionMeshes = [...this.regions.values()].flatMap((r) => r.hitMeshes);
+    const regionHit = this.raycaster.intersectObjects(regionMeshes, false)[0];
+    if (regionHit) {
+      const rId = regionHit.object.userData.region as RegionId;
+      this.selectRegion(rId);
+      return;
+    }
+
+    if (this.focusedRegion !== null) {
+      this.focusRegion(null);
     }
   }
 
@@ -1171,7 +1230,7 @@ export class AutomobScene {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     for (const m of this.carMaterials) m.resolution.set(w, h);
-    this.callouts.resize(w, h, dpr);
+    this.pins.resize(w, h, dpr);
     this.syncOverlayLayout();
   }
 
@@ -1220,28 +1279,25 @@ export class AutomobScene {
       }
     }
 
-    // 2. Yükselen 3B parça inceleme animasyonu (Full 360° Continuous In-Place Rotation)
-    const smooth = 1 - Math.exp(-7.5 * dt);
-    const yOffsets = new Map<RegionId, number>();
-    for (const [rId, cGroup] of this.compGroups) {
-      const isTarget = this.activeInspectRegion === rId;
-      const def = this.defs.find((d) => d.id === rId);
-      const anchorY = def ? def.anchor.y : 0;
-      const targetY = isTarget ? anchorY + 1.8 : anchorY;
-
-      cGroup.position.y += (targetY - cGroup.position.y) * smooth;
-      yOffsets.set(rId, cGroup.position.y - anchorY);
-
-      if (isTarget) {
-        cGroup.rotation.y += 0.85 * dt;
-      } else {
-        // Birikmiş turları geri sarmadan en kısa yönden 0'a dön
-        const twoPi = Math.PI * 2;
-        let rot = cGroup.rotation.y % twoPi;
-        if (rot > Math.PI) rot -= twoPi;
-        if (rot < -Math.PI) rot += twoPi;
-        cGroup.rotation.y = rot + (0 - rot) * smooth;
-      }
+    // 2. Yerinde X-Ray odaklanma yumuşak opaklık geçişi (parçalar yerinden kopmaz)
+    const xSmooth = this.reduced ? 1 : 1 - Math.exp(-8 * dt);
+    const hasFocus = this.focusedRegion !== null;
+    const shellGoal = hasFocus ? 0.16 : 1.0;
+    for (const s of this.shellLineMats) {
+      const targetOp = s.baseOpacity * shellGoal;
+      s.mat.opacity += (targetOp - s.mat.opacity) * xSmooth;
+    }
+    for (const s of this.solidMats) {
+      const active =
+        !hasFocus || (s.region !== null && (s.region === this.focusedRegion || s.region === this.hoveredRegion));
+      const mult = active ? 1.0 : s.region === null ? 0.16 : 0.22;
+      const targetOp = s.baseOpacity * mult;
+      s.mat.opacity += (targetOp - s.mat.opacity) * xSmooth;
+    }
+    for (const [rId, rt] of this.regions) {
+      const active = !hasFocus || rId === this.focusedRegion || rId === this.hoveredRegion;
+      const targetOp = active ? 0.55 : 0.18;
+      rt.normalMat.opacity += (targetOp - rt.normalMat.opacity) * xSmooth;
     }
 
     // Açılır parçaların menteşe animasyonu
@@ -1257,7 +1313,11 @@ export class AutomobScene {
     }
 
     this.controls.autoRotate =
-      !this.reduced && !this.tween && !this.activeInspectRegion && t - this.lastInteract > 4000;
+      !this.reduced &&
+      !this.tween &&
+      !this.focusedRegion &&
+      !this.hoveredRegion &&
+      t - this.lastInteract > 4000;
     this.controls.update();
 
     // öneri durumundaki bölgelerde nabız
@@ -1269,6 +1329,10 @@ export class AutomobScene {
     }
 
     this.renderer.render(this.scene, this.camera);
-    this.callouts.update(this.camera, this.defs, this.modes, yOffsets);
+    this.pins.update(this.camera, this.defs, this.modes, {
+      visible: this.sceneMode === "mechanical",
+      focused: this.focusedRegion,
+      hovered: this.hoveredRegion,
+    });
   }
 }
