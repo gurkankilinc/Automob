@@ -1,5 +1,5 @@
 import type { RegionId } from "../scene/carWireframe";
-import { MAINTENANCE_RULES } from "../data/maintenanceRules";
+import { MAINTENANCE_RULES } from "../data/maintenanceRules.ts";
 
 /** store.ServiceRecord'un yapısal alt kümesi — döngüsel içe aktarımdan kaçınmak için. */
 export interface HistoryRecord {
