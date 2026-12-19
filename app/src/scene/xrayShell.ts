@@ -593,10 +593,10 @@ export function buildXRayShell(
 
   const bodyColor = new THREE.Color(initialColorHex);
   const bodyShellMat = createXRayGlassMaterial(bodyColor, {
-    baseAlpha: 0.14,
-    rimAlpha: 0.56,
-    rimPower: 2.15,
-    rimMixGold: 0.36,
+    baseAlpha: 0.16,
+    rimAlpha: 0.66,
+    rimPower: 2.05,
+    rimMixGold: 0.38,
     baseOpacity: 1.0,
   });
   const glassCanopyMat = createXRayGlassMaterial(new THREE.Color("#1e293b"), {
@@ -797,6 +797,30 @@ export function buildXRayShell(
       new THREE.Vector3(0, 1, 0),
     );
     addShellMesh(trunkPatchGeo, bodyShellMat, trunkRt.group);
+    const trunkLines: number[] = [];
+    const toTrunk = (p: Vec3Tuple): Vec3Tuple => [p[0] - trunkPivot[0], p[1] - trunkPivot[1], p[2] - trunkPivot[2]];
+    for (const sv of [-0.86, 0.86]) {
+      sampleCurve((t) => toTrunk(evalDeckPoint(spec, lerp(spec.xRear + 0.06, spec.rearGlassBotX, t), sv, 0.011)), 10, trunkLines);
+    }
+    sampleCurve((t) => toTrunk(evalDeckPoint(spec, spec.xRear + 0.06, lerp(-0.86, 0.86, t), 0.011)), 12, trunkLines);
+    const ct = makeLine(trunkLines, PALETTE.schema, 1.4, 0.82);
+    shellLineMats.push({ mat: ct.mat, baseOpacity: 0.82 });
+    trunkRt.group.add(ct.obj);
+  } else {
+    const bedW = spec.cfg.bodyHalfW * 1.72;
+    const h = spec.tailDeckY - (spec.bedFloorY ?? 0.78);
+    const tgGeo = new THREE.BoxGeometry(0.05, h, bedW);
+    tgGeo.translate(0.02, h / 2, 0);
+    addShellMesh(tgGeo, bodyShellMat, trunkRt.group);
+    const tgLines: number[] = [];
+    addPolyline(
+      [[0.02, 0, -bedW / 2], [0.02, h, -bedW / 2], [0.02, h, bedW / 2], [0.02, 0, bedW / 2]],
+      tgLines,
+      true,
+    );
+    const ctg = makeLine(tgLines, PALETTE.schema, 1.5, 0.85);
+    shellLineMats.push({ mat: ctg.mat, baseOpacity: 0.85 });
+    trunkRt.group.add(ctg.obj);
   }
 
   // 4 Kapı (pivot ön kenarda; sol = -Z, sağ = +Z)
@@ -811,7 +835,27 @@ export function buildXRayShell(
     const zHinge = side * halfWidthAtBelt(spec, xHinge);
     const pivot: Vec3Tuple = [xHinge, yBase, zHinge];
     const maxAngle = side === 1 ? 1.02 : -1.02;
-    return makePartGroup(id, label, pivot, [0, 1, 0], maxAngle);
+    const rt = makePartGroup(id, label, pivot, [0, 1, 0], maxAngle);
+
+    // Mekanik modda Kapaklar menüsünden açılınca kapı çerçevesi de görünür şekilde açılsın
+    const toLocal = (p: Vec3Tuple): Vec3Tuple => [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
+    const doorPatchGeo = buildPatchGeometry(
+      (u, v) => toLocal(evalSidePoint(spec, lerp(xEnd, xHinge, u), v, side, 0.01)),
+      10,
+      8,
+      new THREE.Vector3(0, 0, side),
+    );
+    addShellMesh(doorPatchGeo, bodyShellMat, rt.group);
+
+    const doorLines: number[] = [];
+    sampleCurve((t) => toLocal(evalSidePoint(spec, lerp(xEnd, xHinge, t), 1, side, 0.013)), 8, doorLines);
+    sampleCurve((t) => toLocal(evalSidePoint(spec, lerp(xEnd, xHinge, t), 0.04, side, 0.013)), 8, doorLines);
+    sampleCurve((t) => toLocal(evalSidePoint(spec, xEnd, t, side, 0.013)), 6, doorLines);
+    sampleCurve((t) => toLocal(evalSidePoint(spec, xHinge, t, side, 0.013)), 6, doorLines);
+    const cd = makeLine(doorLines, PALETTE.schema, 1.35, 0.72);
+    shellLineMats.push({ mat: cd.mat, baseOpacity: 0.72 });
+    rt.group.add(cd.obj);
+    return rt;
   };
 
   const doorFLRt = buildDoorRuntime("doorFL", "Sol Ön Kapı", spec.doorFrontX, spec.doorMidX, -1);

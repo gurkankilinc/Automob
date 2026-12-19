@@ -374,7 +374,7 @@ export function buildMechanicalChassis(
     const hMesh = new THREE.Mesh(rotorHatGeo, darkMetalMat);
     hMesh.rotation.x = Math.PI / 2;
     const cal = new THREE.Mesh(caliperGeo, w.front ? caliperMat : steelMat);
-    cal.position.set(w.front ? 0.12 : -0.11, 0.08, 0);
+    cal.position.set((w.front ? 1 : -1) * wR * 0.36, wR * 0.24, 0);
     dGroup.add(rMesh, hMesh, cal);
     dGroup.position.set(
       w.x - targetGrp.position.x,
