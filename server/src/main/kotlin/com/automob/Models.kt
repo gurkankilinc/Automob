@@ -38,6 +38,7 @@ data class Vehicle(
     val year: Int,
     val vin: String,
     val bodyType: BodyType,
+    val color: String? = null,
     val km: Int,
     val owner: String,
     val phone: String,
@@ -116,6 +117,7 @@ data class CreateRecordRequest(
 data class UpdateVehicleRequest(
     val km: Int? = null,
     val bodyType: BodyType? = null,
+    val color: String? = null,
 )
 
 /** Bir bakım kalemi için hesaplanmış hatırlatma durumu. */

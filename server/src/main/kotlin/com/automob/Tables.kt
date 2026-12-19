@@ -17,6 +17,7 @@ object Vehicles : Table("vehicles") {
     val year = integer("year")
     val vin = varchar("vin", 40)
     val bodyType = varchar("body_type", 20)
+    val color = varchar("color", 16).nullable()
     val km = integer("km")
     val owner = varchar("owner", 80)
     val phone = varchar("phone", 40)

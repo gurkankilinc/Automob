@@ -179,6 +179,9 @@ fun Application.configureRouting(uploadsDir: File = File("uploads")) {
                     if (req.km != null && req.km !in 0..5_000_000) {
                         return@patch call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz km değeri."))
                     }
+                    if (req.color != null && !Regex("^#[0-9a-fA-F]{6}$").matches(req.color.trim())) {
+                        return@patch call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz renk kodu."))
+                    }
                     val updated = Repository.updateVehicle(plate, req)
                         ?: return@patch call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
                     call.respond(updated)

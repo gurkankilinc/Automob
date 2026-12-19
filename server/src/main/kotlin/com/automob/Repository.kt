@@ -127,6 +127,7 @@ object Repository {
         year = row[Vehicles.year],
         vin = row[Vehicles.vin],
         bodyType = parseBodyType(row[Vehicles.bodyType]),
+        color = row[Vehicles.color],
         km = row[Vehicles.km],
         owner = row[Vehicles.owner],
         phone = row[Vehicles.phone],
@@ -329,15 +330,20 @@ object Repository {
         val current = Vehicles.select { Vehicles.plate eq key }.firstOrNull() ?: return@transaction null
 
         val newKm = req.km?.coerceAtLeast(current[Vehicles.km])
-        if (newKm != null || req.bodyType != null) {
+        val newColor = req.color?.trim()?.lowercase(Locale.ROOT)
+        if (newKm != null || req.bodyType != null || newColor != null) {
             Vehicles.update({ Vehicles.plate eq key }) {
                 if (newKm != null) it[km] = newKm
                 if (req.bodyType != null) it[bodyType] = bodyTypeKey(req.bodyType)
+                if (newColor != null) it[color] = newColor
             }
         }
-        // Yalnızca bu iki alan değişebilir — satırı yeniden okumaya gerek yok
         rowToVehicle(current).let { v ->
-            v.copy(km = newKm ?: v.km, bodyType = req.bodyType ?: v.bodyType)
+            v.copy(
+                km = newKm ?: v.km,
+                bodyType = req.bodyType ?: v.bodyType,
+                color = newColor ?: v.color,
+            )
         }
     }
 

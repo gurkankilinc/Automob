@@ -256,4 +256,49 @@ class ApiP0P1Test {
         val celikList = json.decodeFromString<List<CustomerSummary>>(celik.bodyAsText())
         assertTrue(celikList.any { it.customerId == "MST-005" })
     }
+
+    @Test
+    fun `vehicle color and archetype updates validate and persist`() = withTestServer {
+        val token = loginAs("servis@ustamotors.com", "servis123")
+
+        val badName = client.patch("/api/vehicles/34ABC123") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"color":"red"}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, badName.status)
+
+        val badHex = client.patch("/api/vehicles/34ABC123") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"color":"#xyz123"}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, badHex.status)
+
+        val patchVan = client.patch("/api/vehicles/34ABC123") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"color":"#8F2531","bodyType":"panelvan"}""")
+        }
+        assertEquals(HttpStatusCode.OK, patchVan.status)
+        val updated = json.decodeFromString<Vehicle>(patchVan.bodyAsText())
+        assertEquals("#8f2531", updated.color)
+        assertEquals(BodyType.PANELVAN, updated.bodyType)
+
+        val fetched = client.get("/api/vehicles/34ABC123") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.OK, fetched.status)
+        val fetchedVeh = json.decodeFromString<Vehicle>(fetched.bodyAsText())
+        assertEquals("#8f2531", fetchedVeh.color)
+        assertEquals(BodyType.PANELVAN, fetchedVeh.bodyType)
+
+        val patchPickup = client.patch("/api/vehicles/34ABC123") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"bodyType":"pickup"}""")
+        }
+        assertEquals(HttpStatusCode.OK, patchPickup.status)
+        assertEquals(BodyType.PICKUP, json.decodeFromString<Vehicle>(patchPickup.bodyAsText()).bodyType)
+    }
 }
