@@ -1,0 +1,156 @@
+/* ---------- Müşteri görünümü ---------- */
+.health {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.health .num {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.health .lbl {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin-top: 3px;
+}
+
+.health-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.hchip {
+  font-size: 12.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hchip .d {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.hchip.ok .d {
+  background: var(--ok);
+}
+
+.hchip.warn .d {
+  background: var(--fault);
+}
+
+.timeline {
+  position: relative;
+}
+
+.tl-record {
+  position: relative;
+  padding-left: 18px;
+}
+
+.tl-record::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--line);
+}
+
+.tl-record:last-child::before {
+  bottom: auto;
+  height: 18px;
+}
+
+.tl-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  font-family: var(--font-data);
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 10px 2px 5px;
+  position: relative;
+}
+
+.tl-head::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 13px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--card);
+  border: 2px solid var(--muted-2);
+}
+
+.tl-record.pending .tl-head::before {
+  border-color: var(--fault);
+}
+
+.tl-item {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+  padding: 7px 8px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+
+.tl-item.linked {
+  cursor: pointer;
+}
+
+.tl-item.linked:hover {
+  background: var(--card-2);
+}
+
+.tl-item.is-highlighted,
+.reminder-row.is-highlighted {
+  background: rgba(245, 201, 62, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(245, 201, 62, 0.55);
+}
+
+.tl-item .tdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--changed);
+  flex: none;
+  align-self: center;
+}
+
+.tl-item.oneri .tdot {
+  background: var(--fault);
+}
+
+.tl-item .txt {
+  flex: 1;
+}
+
+.tl-item.oneri .txt {
+  color: var(--fault);
+}
+
+.tl-item .p {
+  font-family: var(--font-data);
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
