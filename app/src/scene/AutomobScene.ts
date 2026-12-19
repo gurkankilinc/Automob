@@ -35,7 +35,7 @@ const VIEWS: Record<ViewName, ViewDef> = {
   yan: { azimuth: 0, polar: 1.51, target: "car" },
   on: { azimuth: Math.PI / 2, polar: 1.47, target: "car" },
   ust: { azimuth: -0.6, polar: 0.32, target: "car" },
-  orbit: { azimuth: -0.6, polar: 1.27, target: "car" },
+  orbit: { azimuth: 2.42, polar: 1.24, target: "car" },
   // Kaput açıkken motor bölmesini üstten-önden inceleme modu
   motorBay: { azimuth: 1.02, polar: 0.76, radius: 5.6, target: "bay", openHood: true },
 };
@@ -113,6 +113,7 @@ export class AutomobScene {
   private focusedRegion: RegionId | null = null;
   private hoveredRegion: RegionId | null = null;
   private hoveredPanelId: string | null = null;
+  private autoOpenedCover: OpenablePart | null = null;
   private driveInAnim = { active: true, startTime: 0, duration: 2400, startX: -12.0 };
   private skidMesh: LineSegments2 | null = null;
   private currentWheelR = 0.34;
@@ -154,7 +155,7 @@ export class AutomobScene {
     this.controls.minPolarAngle = 0.25;
     this.controls.maxPolarAngle = 1.6;
     this.controls.enablePan = false;
-    this.controls.autoRotateSpeed = 0.6;
+    this.controls.autoRotateSpeed = 0.38;
     this.controls.addEventListener("start", () => {
       this.lastInteract = performance.now();
       this.tween = null;
@@ -258,8 +259,14 @@ export class AutomobScene {
           const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
           if (!this.isPartOpen(engineCover)) {
             this.setPartOpen(engineCover, true);
+            this.autoOpenedCover = engineCover;
             this.onPartToggled?.(engineCover, true);
           }
+        } else if (this.autoOpenedCover && this.isPartOpen(this.autoOpenedCover)) {
+          const toClose = this.autoOpenedCover;
+          this.autoOpenedCover = null;
+          this.setPartOpen(toClose, false);
+          this.onPartToggled?.(toClose, false);
         }
         const targetVec = this.carTarget.clone().lerp(def.pinAnchor, 0.55);
         this.startTween({
@@ -269,8 +276,16 @@ export class AutomobScene {
           target: targetVec,
         });
       }
-    } else if (opts?.resetCamera !== false) {
-      this.startTween({ ...VIEWS.orbit, radius: 7.2 });
+    } else {
+      if (this.autoOpenedCover && this.isPartOpen(this.autoOpenedCover)) {
+        const toClose = this.autoOpenedCover;
+        this.autoOpenedCover = null;
+        this.setPartOpen(toClose, false);
+        this.onPartToggled?.(toClose, false);
+      }
+      if (opts?.resetCamera !== false) {
+        this.startTween({ ...VIEWS.orbit, radius: 7.4 });
+      }
     }
     this.refreshAllRegionVisuals();
     if (changed) this.onFocusChanged?.(this.focusedRegion);
@@ -419,6 +434,7 @@ export class AutomobScene {
   setPartOpen(id: OpenablePart, open: boolean): void {
     const rt = this.partsRt.get(id);
     if (!rt || rt.open === open) return;
+    if (!open && this.autoOpenedCover === id) this.autoOpenedCover = null;
     rt.open = open;
     this.lastInteract = performance.now();
   }
@@ -490,7 +506,8 @@ export class AutomobScene {
     for (const s of this.solidMats) s.mat.opacity = s.baseOpacity;
 
     this.target.copy(this.carTarget);
-    this.applySpherical(VIEWS.orbit.azimuth, VIEWS.orbit.polar, 7.4);
+    const reportRadius = this.camera.aspect < 1.1 ? 10.6 : this.camera.aspect < 1.45 ? 9.1 : 8.2;
+    this.applySpherical(VIEWS.orbit.azimuth, VIEWS.orbit.polar, reportRadius);
     for (const id of ALL_REGION_IDS) {
       this.applyRegionVisual(id, modes.get(id) ?? "off");
     }

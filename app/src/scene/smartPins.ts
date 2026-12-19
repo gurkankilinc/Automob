@@ -17,10 +17,10 @@ interface PinNode {
   far: boolean;
 }
 
-const MIN_DIST = 48;
-const MARGIN_X = 32;
-const MARGIN_TOP = 58;
-const MARGIN_BOTTOM = 58;
+const MIN_DIST = 66;
+const MARGIN_X = 42;
+const MARGIN_TOP = 64;
+const MARGIN_BOTTOM = 64;
 
 /**
  * Ekran üzeri akıllı pin (hotspot) katmanı:
@@ -147,6 +147,7 @@ export class SmartPins {
     if (!opts.visible || w <= 0 || h <= 0) {
       return;
     }
+    this.layer.classList.toggle("pins-compact", w < 540);
 
     const centerDist = camera.position.distanceTo(this.carCenter);
     const activeNodes: PinNode[] = [];
@@ -224,7 +225,7 @@ export class SmartPins {
       node.btn.classList.toggle("is-focused", isFocused);
       node.btn.classList.toggle("is-hovered", isHovered);
       node.btn.classList.toggle("is-far", node.far && !isFocused && !isHovered);
-      node.btn.classList.toggle("flip-left", node.px > w * 0.68);
+      node.btn.classList.toggle("flip-left", node.px > w * 0.56);
       node.btn.setAttribute("aria-pressed", isFocused ? "true" : "false");
 
       const displaced = Math.hypot(node.px - node.ax, node.py - node.ay) > 6;
