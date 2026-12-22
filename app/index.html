@@ -204,6 +204,13 @@
             <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z" />
           </svg>
         </button>
+        <button class="settings-btn" id="settings-btn" type="button" title="Ayarlar" aria-label="Ayarlar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+            <circle cx="16" cy="7" r="2.6" />
+            <circle cx="8" cy="17" r="2.6" />
+          </svg>
+        </button>
         <span class="api-badge" id="api-badge" title="Backend bağlantısı">
           <span class="api-dot"></span><span class="api-text">bağlanıyor…</span>
         </span>
@@ -296,7 +303,7 @@
             <span class="card-count" id="customer-count"></span>
           </div>
           <input class="customer-search-input" id="customer-search-input" type="search"
-            placeholder="Müşteri ID, ad veya plaka (örn. MST-003)" autocomplete="off" />
+            aria-label="Müşteri ID, ad veya plaka ile ara" placeholder="Müşteri ID, ad veya plaka (örn. MST-003)" autocomplete="off" />
           <div class="customer-list" id="customer-list"></div>
         </section>
       </div>
@@ -320,6 +327,9 @@
           </section>
         </aside>
       </div>
+
+      <!-- ============ AYARLAR (içeriğini settingsView.ts üretir) ============ -->
+      <div class="view settings hidden" id="view-ayarlar"></div>
 
       <!-- ============ KAPORTA DURUMU ============ -->
       <div class="view panels hidden" id="view-kaporta">
@@ -363,6 +373,12 @@
           <div class="parts-btns" id="parts-btns" role="group" aria-label="Açılır parçalar"></div>
           <button class="parts-all" id="parts-all" type="button">Tümünü aç</button>
         </div>
+      </div>
+      <div class="parts-toolbar top-right" id="backdrop-box">
+        <button class="parts-trigger" id="backdrop-trigger" type="button" aria-expanded="false" aria-controls="backdrop-popover">
+          Ortam
+        </button>
+        <div class="parts-popover backdrop-popover" id="backdrop-popover" role="group" aria-label="Sahne ortamı" hidden></div>
       </div>
       <div class="focus-banner" id="focus-banner" hidden>
         <span id="focus-banner-text"></span>

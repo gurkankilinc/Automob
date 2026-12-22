@@ -1,5 +1,6 @@
 import { BODY_PANELS, PANEL_STATE_ORDER, PANEL_STATE_LABEL, type PanelId, type PanelState } from "../data/bodyPanels";
-import { store } from "../state/store";
+import { store, type PanelStatus } from "../state/store";
+import { keepFocus } from "./a11y";
 
 /**
  * Klasik "ekspertiz" üstten görünüm kaporta/boya durumu paneli — KONSEPT.md'deki
@@ -40,7 +41,7 @@ let svgRoot: SVGSVGElement | null = null;
 let listRoot: HTMLElement | null = null;
 let interactive = true;
 /** Değişikliği kalıcı hale getirir (backend). Verilmezse yalnızca yerel kalır. */
-let persist: ((id: PanelId, state: PanelState, note?: string) => void) | null = null;
+let persist: ((id: PanelId, next: PanelStatus, previous: PanelStatus) => void) | null = null;
 
 function readState(id: PanelId): PanelState {
   return store.panelStatus[id]?.state ?? "orijinal";
@@ -49,9 +50,11 @@ function readState(id: PanelId): PanelState {
 /** İyimser güncelleme: önce yerel durum (anında geri bildirim), sonra kalıcı yazma. */
 function apply(id: PanelId, state: PanelState): void {
   if (!interactive) return;
-  const note = store.panelStatus[id]?.note;
-  store.setPanelState(id, state, note);
-  persist?.(id, state, note);
+  const previous: PanelStatus = store.panelStatus[id] ?? { state: "orijinal" };
+  if (previous.state === state) return;
+  const next: PanelStatus = { state, note: previous.note };
+  store.setPanelState(id, next.state, next.note);
+  persist?.(id, next, previous);
 }
 
 function cycle(id: PanelId): void {
@@ -76,6 +79,7 @@ function renderSvg(): void {
     path.style.fillOpacity = state === "orijinal" ? "1" : "0.55";
     path.setAttribute("stroke", STATE_VAR[state]);
     path.classList.toggle("panel-active", state !== "orijinal");
+    path.setAttribute("aria-label", `${def.label}: ${PANEL_STATE_LABEL[state]}`);
   }
 }
 
@@ -101,6 +105,7 @@ function renderList(): void {
       b.style.setProperty("--sw-color", STATE_VAR[s]);
       b.title = PANEL_STATE_LABEL[s];
       b.setAttribute("aria-label", `${def.label}: ${PANEL_STATE_LABEL[s]}`);
+      b.setAttribute("aria-pressed", String(s === state));
       if (interactive) {
         b.addEventListener("click", () => apply(def.id, s));
       } else {
@@ -115,14 +120,14 @@ function renderList(): void {
 
 function render(): void {
   renderSvg();
-  renderList();
+  if (listRoot) keepFocus(listRoot, renderList);
 }
 
 export function initPanelDiagram(opts: {
   svgContainer: HTMLElement;
   listContainer: HTMLElement;
   canEdit: boolean;
-  onChange?: (id: PanelId, state: PanelState, note?: string) => void;
+  onChange?: (id: PanelId, next: PanelStatus, previous: PanelStatus) => void;
 }): void {
   interactive = opts.canEdit;
   persist = opts.onChange ?? null;
@@ -132,7 +137,7 @@ export function initPanelDiagram(opts: {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 240 440");
   svg.setAttribute("class", "panel-svg");
-  svg.setAttribute("role", "img");
+  svg.setAttribute("role", "group"); // içindeki paneller tek tek erişilebilir kalsın
   svg.setAttribute("aria-label", "Araç üstten görünüm kaporta/boya durumu diyagramı");
 
   // Gövde dış hattı (görsel referans, tıklanamaz)
