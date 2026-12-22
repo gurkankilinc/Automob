@@ -1,7 +1,7 @@
 import type { RegionId } from "../scene/carWireframe";
 import { CATALOG, GROUP_LABELS, REGION_LABELS, type CatalogItem } from "../data/catalog";
 import { store, formatTL, type ItemKind } from "../state/store";
-import { api } from "../api/client";
+import { api, ApiHttpError } from "../api/client";
 import { showToast } from "./toast";
 import { openLightbox } from "./lightbox";
 import { escapeHtml } from "./escapeHtml";
@@ -56,14 +56,14 @@ function build(): void {
     <footer class="drawer-foot">
       <div class="foot-row">
         <div class="durum-toggle" role="group" aria-label="Kalem durumu">
-          <button data-kind="islem" class="active" type="button">İşlem yapıldı</button>
-          <button data-kind="oneri" type="button">Öneri</button>
+          <button data-kind="islem" class="active" type="button" aria-pressed="true">İşlem yapıldı</button>
+          <button data-kind="oneri" type="button" aria-pressed="false">Öneri</button>
         </div>
         <button id="cat-photo" class="chip-btn" type="button">Fotoğraf ekle</button>
-        <input id="cat-file" type="file" accept="image/*" multiple hidden />
+        <input id="cat-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden />
       </div>
       <div class="photo-strip" id="cat-photos" hidden></div>
-      <input id="cat-note" class="note-input" placeholder="Not (opsiyonel) — örn. aşınma %80" />
+      <input id="cat-note" class="note-input" maxlength="200" aria-label="Not (opsiyonel)" placeholder="Not (opsiyonel) — örn. aşınma %80" />
       <button id="cat-add" class="cta block" type="button">Sepete ekle</button>
     </footer>`;
 
@@ -78,14 +78,14 @@ function build(): void {
   drawerEl.querySelector("#cat-close")!.addEventListener("click", () => close(false));
   drawerEl.querySelector("#cat-back")!.addEventListener("click", () => close(false));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && isCatalogOpen()) close(false);
+    if (e.key !== "Escape" || !isCatalogOpen()) return;
+    e.stopPropagation(); // aynı Escape sahnedeki odağı da bozmasın
+    close(false);
   });
 
   for (const b of drawerEl.querySelectorAll<HTMLButtonElement>(".durum-toggle button")) {
     b.addEventListener("click", () => {
-      kind = b.dataset.kind as ItemKind;
-      for (const x of drawerEl!.querySelectorAll(".durum-toggle button")) x.classList.remove("active");
-      b.classList.add("active");
+      setKind(b.dataset.kind as ItemKind);
     });
   }
 
@@ -96,6 +96,15 @@ function build(): void {
   });
 
   addBtn.addEventListener("click", () => void commit());
+}
+
+function setKind(next: ItemKind): void {
+  kind = next;
+  for (const b of drawerEl!.querySelectorAll<HTMLButtonElement>(".durum-toggle button")) {
+    const active = b.dataset.kind === next;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
 }
 
 function addPhoto(file: File): void {
@@ -109,8 +118,17 @@ function addPhoto(file: File): void {
     .then((urls) => {
       entry.serverUrl = urls[0] ?? null;
     })
-    .catch(() => {
-      // backend kapalı, yetkisiz veya ağ hatası — yerel önizlemeyle devam edilir
+    .catch((e: unknown) => {
+      const i = entries.indexOf(entry);
+      if (i < 0) return; // kaldırıldı ya da çekmece kapandı
+      if (e instanceof ApiHttpError) {
+        // Sunucu dosyayı reddetti: eklenmiş gibi görünmesin
+        entries.splice(i, 1);
+        URL.revokeObjectURL(entry.previewUrl);
+        showToast(`Fotoğraf eklenmedi: ${e.message}`);
+      } else {
+        showToast("Fotoğraf yüklenemedi — yalnızca bu oturumda görünür, servis kaydına eklenmez.");
+      }
     })
     .finally(() => {
       entry.settled = true;
@@ -165,6 +183,7 @@ function renderBody(): void {
       row.className = "cat-row" + (inCart ? " in-cart" : "");
       row.disabled = inCart;
       row.classList.toggle("selected", selected.has(item.title));
+      if (!inCart) row.setAttribute("aria-pressed", String(selected.has(item.title)));
       row.innerHTML = `
         <span class="cat-check" aria-hidden="true"></span>
         <span class="cat-name">${escapeHtml(item.title)}</span>
@@ -173,7 +192,8 @@ function renderBody(): void {
         row.addEventListener("click", () => {
           if (selected.has(item.title)) selected.delete(item.title);
           else selected.add(item.title);
-          renderBody();
+          row.classList.toggle("selected", selected.has(item.title));
+          row.setAttribute("aria-pressed", String(selected.has(item.title)));
           updateAddBtn();
         });
       }
@@ -226,15 +246,12 @@ export function openCatalog(region: RegionId): void {
   for (const e of entries) URL.revokeObjectURL(e.previewUrl);
   current = region;
   selected.clear();
-  kind = "islem";
+  setKind("islem");
   entries = [];
 
   titleEl.textContent = REGION_LABELS[region];
   noteInput.value = "";
   addBtn.disabled = false;
-  for (const b of drawerEl!.querySelectorAll(".durum-toggle button")) {
-    b.classList.toggle("active", (b as HTMLElement).dataset.kind === "islem");
-  }
   renderStrip();
   renderBody();
   updateAddBtn();

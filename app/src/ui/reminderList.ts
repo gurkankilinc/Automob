@@ -2,6 +2,7 @@ import type { Reminder } from "../domain/reminders";
 import { STATUS_LABEL, remainingText } from "./reminderFormat";
 import { sortBySeverity } from "../domain/reminders";
 import { escapeHtml } from "./escapeHtml";
+import { keepFocus, makeActivatable } from "./a11y";
 
 /**
  * Hatırlatma listesini `<ul>` içine render eder. `onRowClick` verilirse (ve bölgesi
@@ -12,6 +13,14 @@ export function renderReminderList(
   ul: HTMLElement,
   reminders: readonly Reminder[],
   opts: { limit?: number; onRowClick?: (regionId: string) => void } = {},
+): void {
+  keepFocus(ul, () => fill(ul, reminders, opts));
+}
+
+function fill(
+  ul: HTMLElement,
+  reminders: readonly Reminder[],
+  opts: { limit?: number; onRowClick?: (regionId: string) => void },
 ): void {
   const list = opts.limit ? sortBySeverity(reminders).slice(0, opts.limit) : reminders;
   ul.innerHTML = "";
@@ -32,6 +41,7 @@ export function renderReminderList(
 
     if (clickable) {
       li.addEventListener("click", () => opts.onRowClick!(r.region!));
+      makeActivatable(li.querySelector<HTMLElement>(".rname")!);
     }
     ul.appendChild(li);
   }

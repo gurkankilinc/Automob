@@ -1,3 +1,4 @@
+import { closeLayer, openLayer } from "./a11y";
 import { isSafeImageUrl } from "./escapeHtml";
 
 /** Tam ekran fotoğraf önizleme — çoklu fotoğrafta ileri/geri gezinme. */
@@ -13,6 +14,7 @@ function build(): void {
   root.className = "lightbox";
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-label", "Fotoğraf önizleme");
   root.innerHTML = `
     <button class="lb-close" aria-label="Kapat">×</button>
     <button class="lb-nav prev" aria-label="Önceki">‹</button>
@@ -30,8 +32,7 @@ function build(): void {
   root.addEventListener("click", (e) => { if (e.target === root) close(); });
   document.addEventListener("keydown", (e) => {
     if (!root!.classList.contains("open")) return;
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowLeft") step(-1);
+    if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);
   });
 }
@@ -60,8 +61,11 @@ export function openLightbox(list: string[], start = 0): void {
   idx = Math.min(Math.max(0, start), safe.length - 1);
   render();
   root!.classList.add("open");
+  openLayer(root!, close, root!.querySelector<HTMLElement>(".lb-close"));
 }
 
 function close(): void {
-  root?.classList.remove("open");
+  if (!root) return;
+  root.classList.remove("open");
+  closeLayer(root);
 }

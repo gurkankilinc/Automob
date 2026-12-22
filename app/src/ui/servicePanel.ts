@@ -7,6 +7,7 @@ import { showToast } from "./toast";
 import { renderThumbs } from "./photos";
 import { renderReminderList } from "./reminderList";
 import { escapeHtml } from "./escapeHtml";
+import { keepFocus, makeActivatable } from "./a11y";
 
 const MODE_CHIP: Record<string, string> = { done: "Değişti", suggest: "Öneri", off: "—" };
 
@@ -45,6 +46,7 @@ export function initServicePanel(opts: {
         `<span class="dot"></span><span class="name">${escapeHtml(REGION_LABELS[id])}</span>` +
         `<span class="chip">${escapeHtml(MODE_CHIP[mode])}</span>`;
       li.addEventListener("click", () => opts.onRegionRowClick(id));
+      makeActivatable(li.querySelector<HTMLElement>(".name")!);
       const add = document.createElement("button");
       add.className = "add";
       add.textContent = "+";
@@ -66,6 +68,7 @@ export function initServicePanel(opts: {
       if (opts.onKaportaClick) {
         li.title = "Kaporta / Boya Durumu sekmesine git";
         li.addEventListener("click", () => opts.onKaportaClick!());
+        makeActivatable(li.querySelector<HTMLElement>(".name")!);
       }
       regionList.appendChild(li);
     }
@@ -118,8 +121,8 @@ export function initServicePanel(opts: {
 
   function render(): void {
     renderVehicleCard();
-    renderRegions();
-    renderCart();
+    keepFocus(regionList, renderRegions);
+    keepFocus(cartList, renderCart);
     renderReminderList(reminderListEl, store.reminders, {
       limit: 3,
       onRowClick: (region) => openCatalog(region as RegionId),
@@ -148,6 +151,7 @@ export function initServicePanel(opts: {
       e.preventDefault();
       cartKm.blur();
     } else if (e.key === "Escape") {
+      e.stopPropagation(); // yalnızca girişi geri al, sahne odağı kalsın
       cartKm.value = String(demoVehicle.km);
       cartKm.blur();
     }

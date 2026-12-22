@@ -7,6 +7,7 @@
  * doğrulama sürerken hızlı, girişte kalkış.
  */
 
+import { reducedMotion } from "../state/prefs";
 import { api } from "../api/client";
 import { wheelSvg, wordmark } from "./brandArt";
 
@@ -33,10 +34,6 @@ const FEATURES: Array<[string, string]> = [
   ],
   ["Bakım Takvimi", `<circle cx="12" cy="12" r="8.5"/><path d="M12 7.2V12l3.2 2"/>`],
 ];
-
-function reduced(): boolean {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 function featureList(): string {
   return FEATURES.map(
@@ -142,7 +139,7 @@ export function stopLoginStage(): void {
 /** Giriş başarılı: tekerlek kalkışa geçer, kabuk büyüyerek kaybolur. */
 export function playLaunch(): Promise<void> {
   const screen = document.getElementById("login-screen");
-  if (!screen || reduced()) {
+  if (!screen || reducedMotion()) {
     stopLoginStage();
     return Promise.resolve();
   }
@@ -177,7 +174,7 @@ function initTaglines(): void {
   const el = document.getElementById("hero-tagline");
   if (!el) return;
   el.textContent = TAGLINES[0];
-  if (reduced()) return;
+  if (reducedMotion()) return;
 
   let i = 0;
   if (taglineTimer !== undefined) window.clearInterval(taglineTimer);
@@ -192,7 +189,7 @@ function initTaglines(): void {
 
 /** Fare sahnede gezinirken hafif eğim + tekerlek hızlanması. */
 function initStageMotion(stage: HTMLElement): void {
-  if (reduced()) return;
+  if (reducedMotion()) return;
   const core = stage.querySelector<HTMLElement>(".stage-core");
 
   stage.addEventListener("pointermove", (e) => {
@@ -266,7 +263,7 @@ export function initLoginStage(): void {
     buildStage(stageEl);
     initTaglines();
     initStageMotion(stageEl);
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!reducedMotion()) {
       startSpinLoop();
     }
   }

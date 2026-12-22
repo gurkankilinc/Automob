@@ -2,15 +2,19 @@ import { formatTL } from "../state/store";
 import { renderThumbs } from "./photos";
 import { showToast } from "./toast";
 import { escapeHtml, isSafeImageUrl } from "./escapeHtml";
+import { closeLayer, openLayer } from "./a11y";
 
 export interface ReportLine {
   title: string;
   price: number;
+  note?: string;
   photos?: string[];
 }
 
 export interface ReportData {
   serviceName: string;
+  /** Slogan ve telefon; boş olabilir */
+  serviceContact: string;
   date: string;
   km: number;
   plate: string;
@@ -32,12 +36,13 @@ function build(): void {
   root.className = "report-backdrop";
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-label", "Servis raporu");
   root.innerHTML = `
     <div class="report-dialog">
       <div class="report-actions">
         <button class="ract" id="rp-print" type="button">Yazdır / PDF</button>
         <button class="ract" id="rp-copy" type="button">Bağlantı kopyala</button>
-        <button class="ract close" id="rp-close" type="button" aria-label="Kapat">Kapat ×</button>
+        <button class="ract close" id="rp-close" type="button">Kapat ×</button>
       </div>
       <article class="report-card" id="rp-card"></article>
     </div>`;
@@ -46,9 +51,6 @@ function build(): void {
 
   root.querySelector("#rp-close")!.addEventListener("click", close);
   root.addEventListener("click", (e) => { if (e.target === root) close(); });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && root!.classList.contains("open")) close();
-  });
   root.querySelector("#rp-print")!.addEventListener("click", () => window.print());
   root.querySelector("#rp-copy")!.addEventListener("click", copyLink);
 }
@@ -71,6 +73,12 @@ function lineRow(line: ReportLine, offer: boolean): HTMLElement {
     `<span class="rp-line-title">${offer ? "Öneri: " : ""}${escapeHtml(line.title)}</span>` +
     `<span class="rp-line-price">${formatTL(line.price)}</span>`;
   row.appendChild(head);
+  if (line.note) {
+    const note = document.createElement("div");
+    note.className = "rp-line-note";
+    note.textContent = line.note;
+    row.appendChild(note);
+  }
   if (line.photos?.length) row.appendChild(renderThumbs(line.photos));
   return row;
 }
@@ -83,7 +91,8 @@ export function openReport(data: ReportData): void {
   const head = document.createElement("header");
   head.className = "rp-head";
   head.innerHTML =
-    `<div class="rp-logo">${escapeHtml(data.serviceName)}</div>` +
+    `<div><div class="rp-logo">${escapeHtml(data.serviceName)}</div>` +
+    (data.serviceContact ? `<div class="rp-contact">${escapeHtml(data.serviceContact)}</div>` : "") + `</div>` +
     `<div class="rp-meta">${escapeHtml(data.date)} · ${data.km.toLocaleString("tr-TR")} km</div>`;
   cardBody.appendChild(head);
 
@@ -122,6 +131,7 @@ export function openReport(data: ReportData): void {
   cardBody.appendChild(foot);
 
   root!.classList.add("open");
+  openLayer(root!, close, root!.querySelector<HTMLElement>("#rp-close"));
 }
 
 function sectionLabel(text: string): HTMLElement {
@@ -136,5 +146,7 @@ export function hasReport(): boolean {
 }
 
 function close(): void {
-  root?.classList.remove("open");
+  if (!root) return;
+  root.classList.remove("open");
+  closeLayer(root);
 }
