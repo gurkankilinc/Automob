@@ -33,6 +33,8 @@ object ServiceRecords : Table("service_records") {
     /** yyyy-MM-dd. Gösterim biçimi (dil, ay adı) sunum katmanının işi. */
     val dateIso = varchar("date_iso", 12)
     val km = integer("km")
+    /** İstemcinin kayıt anahtarı: yanıtı kaybolan istek yeniden gönderilince ikinci kayıt oluşmaz. */
+    val requestId = varchar("request_id", 64).nullable().uniqueIndex()
 
     override val primaryKey = PrimaryKey(id)
 
@@ -51,6 +53,7 @@ object RecordItems : Table("record_items") {
     val price = integer("price").nullable()
     /** JSON dizisi (List<String>) — yüklenen fotoğrafların /uploads yolları */
     val photosJson = text("photos_json").nullable()
+    val note = varchar("note", 200).nullable()
 
     override val primaryKey = PrimaryKey(id)
 
@@ -106,6 +109,33 @@ object Users : Table("users") {
     /** "isletme" | "musteri" */
     val role = varchar("role", 20)
     val displayName = varchar("display_name", 80)
+    /** Şifre değişince artar; daha önce verilmiş oturumlar geçersiz kalır. */
+    val tokenVersion = integer("token_version").default(0)
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** Servis ayarları (anahtar → JSON). */
+object AppSettings : Table("app_settings") {
+    val key = varchar("key", 40)
+    val value = text("value")
+
+    override val primaryKey = PrimaryKey(key)
+}
+
+/** Çökme/donma/kasma kayıtları — bkz. Incidents. */
+object IncidentLog : Table("incidents") {
+    val id = integer("id").autoIncrement()
+    /** sunucu | tarayici */
+    val origin = varchar("source", 12)
+    val kind = varchar("kind", 12)
+    val message = varchar("message", 300)
+    val detail = text("detail").nullable()
+    val page = varchar("page", 80).nullable()
+    val userEmail = varchar("user_email", 120).nullable()
+    val count = integer("count")
+    val firstAt = varchar("first_at", 32)
+    val lastAt = varchar("last_at", 32)
 
     override val primaryKey = PrimaryKey(id)
 }

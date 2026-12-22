@@ -8,6 +8,7 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.statements.StatementType
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import org.mindrot.jbcrypt.BCrypt
@@ -21,19 +22,30 @@ import org.mindrot.jbcrypt.BCrypt
  * vehicles.owner_email) veri kaybı olmadan eklenebilsin.
  */
 object DatabaseFactory {
+    /**
+     * Yazma bağlantısı. SQLite'ta okuyarak başlayan işlem sonradan yazmaya geçerken kilidi
+     * beklemez, hemen SQLITE_BUSY verir; bu yüzden yazmalar kilidi baştan alır (IMMEDIATE) ve
+     * busy_timeout kadar sıra bekler. Okumalar varsayılan bağlantıyı kullanır, kilitlenmez.
+     */
+    @Volatile
+    lateinit var writer: Database
+        private set
+
     fun init(dbPath: String = "automob.db") {
-        Database.connect(
-            "jdbc:sqlite:$dbPath?foreign_keys=on&busy_timeout=5000&journal_mode=WAL",
-            driver = "org.sqlite.JDBC",
-        )
-        transaction {
+        val url = "jdbc:sqlite:$dbPath?foreign_keys=on&busy_timeout=5000&journal_mode=WAL"
+        val driver = "org.sqlite.JDBC"
+        writer = Database.connect("$url&transaction_mode=IMMEDIATE", driver = driver)
+        TransactionManager.defaultDatabase = Database.connect(url, driver = driver)
+        transaction(writer) {
             dropObsoleteColumns()
+            addMissingCustomerIds()
             SchemaUtils.createMissingTablesAndColumns(
-                Vehicles, ServiceRecords, RecordItems, Suggestions, Users, BodyPanels,
+                Vehicles, ServiceRecords, RecordItems, Suggestions, Users, BodyPanels, AppSettings, IncidentLog,
             )
             seedVehiclesIfEmpty()
             backfillVehicleColors()
-            seedUsersIfEmpty()
+            // Demo şifreleri README'de yayımlı; üretim veritabanına asla eklenmemeli
+            if (AuthConfig.isDev) seedUsersIfEmpty()
             seedPanelsIfEmpty()
         }
     }
@@ -53,12 +65,29 @@ object DatabaseFactory {
      * açılışta güvenle çalışır. Flyway'e geçildiğinde (§4 adım 2) sürümlü bir göç
      * dosyasına taşınacak.
      */
+    private fun Transaction.columnsOf(table: String): Set<String> {
+        val names = mutableSetOf<String>()
+        exec("PRAGMA table_info($table)", explicitStatementType = StatementType.SELECT) { rs ->
+            while (rs.next()) names += rs.getString("name")
+        }
+        return names
+    }
+
+    /**
+     * `customer_id` öncesi veritabanları: SQLite var olan tabloya varsayılansız NOT NULL kolon
+     * ekleyemediği için kolon boş geçilebilir eklenir, her araca benzersiz MST-nnn atanır.
+     * Benzersiz indeksi ardından createMissingTablesAndColumns kurar.
+     */
+    private fun Transaction.addMissingCustomerIds() {
+        val columns = columnsOf("vehicles")
+        if (columns.isEmpty() || "customer_id" in columns) return
+        exec("ALTER TABLE vehicles ADD COLUMN customer_id VARCHAR(20)")
+        exec("UPDATE vehicles SET customer_id = 'MST-' || printf('%03d', (SELECT COUNT(*) FROM vehicles v WHERE v.rowid <= vehicles.rowid))")
+    }
+
     private fun Transaction.dropObsoleteColumns() {
         for ((table, columns) in OBSOLETE_COLUMNS) {
-            val existing = mutableSetOf<String>()
-            exec("PRAGMA table_info($table)", explicitStatementType = StatementType.SELECT) { rs ->
-                while (rs.next()) existing += rs.getString("name")
-            }
+            val existing = columnsOf(table)
             for (column in columns.filter { it in existing }) {
                 exec("ALTER TABLE $table DROP COLUMN $column")
             }
