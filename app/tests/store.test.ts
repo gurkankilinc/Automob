@@ -39,17 +39,37 @@ describe("store", () => {
     assert.equal(store.regionMode("fren"), "done");
   });
 
-  it("save moves only islem items to history while keeping oneri items in cart", () => {
+  it("commitRecord drops only the saved items and the suggestions they resolve", () => {
+    store.setSuggestions([
+      { id: 1, region: "motor", title: "Yağ + 3 filtre", price: 2450 },
+      { id: 2, region: "fren", title: "Balata seti", price: 1500 },
+    ]);
     store.addItem("motor", "Yağ + 3 filtre", 2450, "islem");
     store.addItem("amortisor", "Arka amortisör", 3200, "oneri");
+    const savedIds = store.cart.filter((i) => i.kind === "islem").map((i) => i.id);
+    store.addItem("klima", "Kabin filtresi", 400, "islem"); // istek yoldayken eklendi
 
-    const rec = store.save(85_000);
-    assert.ok(rec);
-    assert.equal(rec.km, 85_000);
-    assert.equal(rec.items.length, 1);
-    assert.equal(rec.items[0].title, "Yağ + 3 filtre");
-    assert.equal(store.cart.length, 1);
-    assert.equal(store.cart[0].kind, "oneri");
+    store.commitRecord(
+      { dateIso: "2026-06-01", km: 85_000, items: [{ region: "motor", title: "Yağ + 3 filtre", price: 2450 }] },
+      savedIds,
+    );
+    assert.equal(store.history[0].km, 85_000);
+    assert.deepEqual(store.cart.map((i) => i.title), ["Arka amortisör", "Kabin filtresi"]);
+    assert.deepEqual(store.suggestions.map((s) => s.id), [2]);
+  });
+
+  it("pendingSuggestions merges both sources and hides items already being done", () => {
+    store.setSuggestions([
+      { id: 1, region: "fren", title: "Balata seti", price: 1500 },
+      { id: 2, region: "motor", title: "Triger seti", price: 9000 },
+    ]);
+    store.addItem("fren", "Balata seti", 1500, "islem");
+    store.addItem("motor", "Triger seti", 9000, "oneri");
+    store.addItem("amortisor", "Arka amortisör", 3200, "oneri", "sızıntı");
+    assert.deepEqual(store.pendingSuggestions().map((s) => [s.title, s.note]), [
+      ["Triger seti", undefined],
+      ["Arka amortisör", "sızıntı"],
+    ]);
   });
 });
 
