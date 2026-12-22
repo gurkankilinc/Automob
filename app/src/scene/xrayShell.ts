@@ -408,6 +408,31 @@ function evalRoofPoint(spec: ArchetypeSpec, x: number, v: number, offset = 0): V
   return [x, ry + crown + offset, z];
 }
 
+/** Arka kapağı dik olan kasalar (hatchback, SUV, panelvan): bagaj güvertesi yok, kapak cam + sac tek parça. */
+function hasTailgate(spec: ArchetypeSpec): boolean {
+  return !spec.hasOpenBed && spec.rearGlassBotX - spec.xRear < 0.2;
+}
+
+/** Dik arka kapak yüzeyi: t ∈ [0 = tampon üstü, 0.4 = cam altı, 1 = tavan arkası], v ∈ [-1, 1]. */
+function evalTailgatePoint(spec: ArchetypeSpec, t: number, v: number, offset = 0): Vec3Tuple {
+  const split = 0.4;
+  let x: number;
+  let y: number;
+  let hw: number;
+  if (t <= split) {
+    const k = t / split;
+    x = lerp(spec.xRear, spec.rearGlassBotX, k);
+    y = lerp(spec.rearBumperTopY + 0.04, spec.beltRearY, k);
+    hw = halfWidthAtBelt(spec, x) * 0.9;
+  } else {
+    const k = (t - split) / (1 - split);
+    x = lerp(spec.rearGlassBotX, spec.roofRearX, k);
+    y = roofYAt(spec, x) ?? spec.roofY;
+    hw = lerp(halfWidthAtBelt(spec, spec.rearGlassBotX), greenhouseHalfWidthAt(spec, spec.roofRearX), k) * 0.9;
+  }
+  return [x - (1 - v * v) * 0.02 - offset, y + offset * 0.4, v * hw];
+}
+
 /**
  * Parametrik (u, v) yaması üretir ve merkezdeki normal yönünü `expectedNormal`
  * ile karşılaştırıp gerekiyorsa sargı yönünü (winding) otomatik düzeltir.
@@ -773,36 +798,49 @@ export function buildXRayShell(
   addShellMesh(hoodPatchGeo, bodyShellMat, hoodRt.group);
 
   // Bagaj / arka kapak (pivot arka üst kenar)
-  const trunkStartX = spec.hasOpenBed ? spec.xRear + 0.08 : spec.rearGlassBotX;
-  const trunkPivot: Vec3Tuple = [
-    spec.hasOpenBed ? spec.xRear + 0.04 : trunkStartX,
-    spec.hasOpenBed ? spec.bedFloorY ?? 0.78 : beltYAt(spec, trunkStartX),
-    0,
-  ];
+  const tailgate = hasTailgate(spec);
+  const trunkPivot: Vec3Tuple = spec.hasOpenBed
+    ? [spec.xRear + 0.04, spec.bedFloorY ?? 0.78, 0]
+    : tailgate
+      ? [spec.roofRearX, roofYAt(spec, spec.roofRearX - 0.001) ?? spec.roofY, 0]
+      : [spec.rearGlassBotX, beltYAt(spec, spec.rearGlassBotX), 0];
+  const toTrunk = (p: Vec3Tuple): Vec3Tuple => [p[0] - trunkPivot[0], p[1] - trunkPivot[1], p[2] - trunkPivot[2]];
+  /** Bagaj/arka kapak yüzeyi, menteşe grubunun uzayında. */
+  const buildTrunkPatch = (inset: number, offset: number): THREE.BufferGeometry =>
+    tailgate
+      ? buildPatchGeometry(
+        (u, v) => toTrunk(evalTailgatePoint(spec, u, v * 2 - 1, offset)),
+        20,
+        16,
+        new THREE.Vector3(-1, 0.2, 0),
+      )
+      : buildPatchGeometry(
+        (u, v) => toTrunk(evalDeckPoint(spec, lerp(spec.xRear + inset, spec.rearGlassBotX, u), (v * 2 - 1) * 0.86, offset)),
+        12,
+        16,
+        new THREE.Vector3(0, 1, 0),
+      );
   const trunkRt = makePartGroup(
     "trunk",
     spec.hasOpenBed ? "Kasa Kapağı" : "Bagaj",
     trunkPivot,
     [0, 0, 1],
-    spec.hasOpenBed ? 1.15 : -0.68,
+    spec.hasOpenBed ? 1.15 : tailgate ? -1.25 : -0.68,
   );
   if (!spec.hasOpenBed) {
-    const trunkPatchGeo = buildPatchGeometry(
-      (u, v) => {
-        const p = evalDeckPoint(spec, lerp(spec.xRear + 0.06, spec.rearGlassBotX, u), (v * 2 - 1) * 0.86, 0.008);
-        return [p[0] - trunkPivot[0], p[1] - trunkPivot[1], p[2] - trunkPivot[2]];
-      },
-      12,
-      16,
-      new THREE.Vector3(0, 1, 0),
-    );
-    addShellMesh(trunkPatchGeo, bodyShellMat, trunkRt.group);
+    addShellMesh(buildTrunkPatch(0.06, 0.008), bodyShellMat, trunkRt.group);
     const trunkLines: number[] = [];
-    const toTrunk = (p: Vec3Tuple): Vec3Tuple => [p[0] - trunkPivot[0], p[1] - trunkPivot[1], p[2] - trunkPivot[2]];
-    for (const sv of [-0.86, 0.86]) {
-      sampleCurve((t) => toTrunk(evalDeckPoint(spec, lerp(spec.xRear + 0.06, spec.rearGlassBotX, t), sv, 0.011)), 10, trunkLines);
+    if (tailgate) {
+      for (const sv of [-1, 1]) sampleCurve((t) => toTrunk(evalTailgatePoint(spec, t, sv, 0.011)), 20, trunkLines);
+      for (const tt of [0, 0.4, 1]) {
+        sampleCurve((t) => toTrunk(evalTailgatePoint(spec, tt, t * 2 - 1, 0.011)), 12, trunkLines);
+      }
+    } else {
+      for (const sv of [-0.86, 0.86]) {
+        sampleCurve((t) => toTrunk(evalDeckPoint(spec, lerp(spec.xRear + 0.06, spec.rearGlassBotX, t), sv, 0.011)), 10, trunkLines);
+      }
+      sampleCurve((t) => toTrunk(evalDeckPoint(spec, spec.xRear + 0.06, lerp(-0.86, 0.86, t), 0.011)), 12, trunkLines);
     }
-    sampleCurve((t) => toTrunk(evalDeckPoint(spec, spec.xRear + 0.06, lerp(-0.86, 0.86, t), 0.011)), 12, trunkLines);
     const ct = makeLine(trunkLines, PALETTE.schema, 1.4, 0.82);
     shellLineMats.push({ mat: ct.mat, baseOpacity: 0.82 });
     trunkRt.group.add(ct.obj);
@@ -1064,8 +1102,9 @@ export function buildXRayShell(
   ): void => {
     const mat = new THREE.MeshStandardMaterial({
       color: 0x475569,
-      metalness: 0.38,
-      roughness: 0.28,
+      // Mat: parlak yüzey ışığı yansıtınca durum rengi (kırmızı/bej) seçilmez oluyor
+      metalness: 0.1,
+      roughness: 0.78,
       transparent: true,
       opacity: 0.52,
       side: THREE.DoubleSide,
@@ -1112,16 +1151,7 @@ export function buildXRayShell(
     tailGeo.translate(0.02, h / 2, 0);
     makePanel("bagaj", tailGeo, trunkRt.group);
   } else {
-    const bagajGeo = buildPatchGeometry(
-      (u, v) => {
-        const p = evalDeckPoint(spec, lerp(spec.xRear + 0.08, spec.rearGlassBotX, u), (v * 2 - 1) * 0.86, 0.016);
-        return [p[0] - trunkPivot[0], p[1] - trunkPivot[1], p[2] - trunkPivot[2]];
-      },
-      12,
-      14,
-      new THREE.Vector3(0, 1, 0),
-    );
-    makePanel("bagaj", bagajGeo, trunkRt.group);
+    makePanel("bagaj", buildTrunkPatch(0.08, 0.016), trunkRt.group);
   }
 
   // Yardımcı: yan panel (çamurluk / kapı) kıvrımlı yaması

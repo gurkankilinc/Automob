@@ -183,7 +183,19 @@ export function buildLicensePlatePair(
     oldTex.dispose();
   };
 
+  // Yazı tipi tuvalden sonra inebilir: gelince plakayı doğru yazıyla yeniden çiz
+  let disposed = false;
+  void Promise.all([
+    document.fonts.load("700 72px 'JetBrains Mono'", initialPlate),
+    document.fonts.load("800 32px 'Chakra Petch'", "TR"),
+  ]).then(() => {
+    if (disposed) return;
+    drawPlateCanvas(texture.image as HTMLCanvasElement, currentText);
+    texture.needsUpdate = true;
+  }).catch(() => { /* yedek yazı tipiyle kalır */ });
+
   const dispose = (): void => {
+    disposed = true;
     frameGeo.dispose();
     faceGeo.dispose();
     frameMat.dispose();

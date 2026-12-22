@@ -18,8 +18,15 @@ export interface RegionDef {
   view: { azimuth: number; polar: number };
 }
 
+/** Motor aks ortasının gerisindeyse (otobüs) motor bölmesi arkadadır. */
+export function isRearEngine(cfg: BodyCfg): boolean {
+  return cfg.engine.x0 + cfg.engine.x1 < cfg.frontX + cfg.rearX;
+}
+
 /** Kasa konfigürasyonundan bölge tanımlarını türetir. */
 export function getRegionDefs(cfg: BodyCfg): RegionDef[] {
+  // Motor bölmesindeki bölgelere bakış, arkadan motorluda önden arkaya aynalanır
+  const bay = isRearEngine(cfg) ? -1 : 1;
   const e = cfg.engine;
   const emx = (e.x0 + e.x1) / 2;
   const wR = cfg.wheelR;
@@ -38,7 +45,7 @@ export function getRegionDefs(cfg: BodyCfg): RegionDef[] {
         // soğutma suyu deposu
         { center: new THREE.Vector3(e.x1 + 0.1, e.y0 + 0.2, e.halfZ + 0.2), radius: 0.2 },
       ],
-      view: { azimuth: 0.85, polar: 1.12 },
+      view: { azimuth: 0.85 * bay, polar: 1.12 },
     },
     {
       id: "fren",
@@ -67,7 +74,7 @@ export function getRegionDefs(cfg: BodyCfg): RegionDef[] {
         { center: new THREE.Vector3(cfg.frontX - 0.05, e.y1 + 0.04, cfg.bodyHalfW - 0.18), radius: 0.24 },
         { center: new THREE.Vector3(cfg.frontX - 0.05, e.y1 + 0.04, -(cfg.bodyHalfW - 0.18)), radius: 0.24 },
       ],
-      view: { azimuth: 2.55, polar: 1.25 },
+      view: { azimuth: -0.6, polar: 1.25 },
     },
     {
       id: "lastik",
@@ -81,7 +88,7 @@ export function getRegionDefs(cfg: BodyCfg): RegionDef[] {
         { center: new THREE.Vector3(cfg.rearX, cfg.wheelY, cfg.bodyHalfW), radius: wR + 0.12 },
         { center: new THREE.Vector3(cfg.rearX, cfg.wheelY, -cfg.bodyHalfW), radius: wR + 0.12 },
       ],
-      view: { azimuth: -0.55, polar: 1.32 },
+      view: { azimuth: -2.6, polar: 1.32 },
     },
     {
       id: "elektrik",
@@ -94,7 +101,7 @@ export function getRegionDefs(cfg: BodyCfg): RegionDef[] {
         { center: new THREE.Vector3(e.x0 - 0.06, e.y0 + 0.36, -(e.halfZ + 0.11)), radius: 0.2 }, // sigorta kutusu
         { center: new THREE.Vector3(e.x1 + 0.02, e.y0 + 0.28, 0.3), radius: 0.18 }, // alternatör
       ],
-      view: { azimuth: -0.85, polar: 1.12 },
+      view: { azimuth: 2.29 * bay, polar: 1.12 },
     },
     {
       id: "egzoz",
@@ -117,7 +124,7 @@ export function getRegionDefs(cfg: BodyCfg): RegionDef[] {
         { center: new THREE.Vector3(radX - 0.075, (e.y0 + e.y1) / 2, 0), radius: 0.2 }, // kondenser
         { center: new THREE.Vector3(e.x1 + 0.02, e.y0 + 0.12, -0.32), radius: 0.18 }, // kompresör
       ],
-      view: { azimuth: 0.85, polar: 1.12 },
+      view: { azimuth: 0.85 * bay, polar: 1.12 },
     },
   ];
 }

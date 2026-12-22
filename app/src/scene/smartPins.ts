@@ -81,6 +81,11 @@ export class SmartPins {
 
       btn.addEventListener("pointerenter", () => this.onPinHover?.(id));
       btn.addEventListener("pointerleave", () => this.onPinHover?.(null));
+      // Klavyeyle gezinirken de bölge vurgulansın (fare tıklamasının odağı vurguyu takılı bırakmasın)
+      btn.addEventListener("focus", () => {
+        if (btn.matches(":focus-visible")) this.onPinHover?.(id);
+      });
+      btn.addEventListener("blur", () => this.onPinHover?.(null));
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         this.onPinClick?.(id);
@@ -110,6 +115,7 @@ export class SmartPins {
     const clean = sub === REGION_LABELS[id] ? "" : sub;
     pin.subEl.textContent = clean;
     pin.subEl.hidden = clean.length === 0;
+    pin.btn.setAttribute("aria-label", clean ? `${REGION_LABELS[id]}: ${clean}` : REGION_LABELS[id]);
   }
 
   setBodyHoverLabel(text: string | null, x = 0, y = 0): void {
