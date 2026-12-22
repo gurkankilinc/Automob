@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { BodyCfg, RegionId } from "./carWireframe";
+import { getPartKit, loadPartKit, type PartKit } from "./partKit";
 
 export interface MechanicalMatEntry {
   mat: THREE.MeshStandardMaterial;
@@ -39,6 +40,8 @@ class HelixCurve extends THREE.Curve<THREE.Vector3> {
  * - Hiçbir dairesel parça (tekerlek, disk, kasnak, helezon yay) non-uniform ölçeklenmez.
  * - Her kasa arketipinin (Sedan, Hatchback, SUV, Panelvan, Pick-up) aks mesafesine
  *   ve iz genişliğine rijit alt montajlarla otomatik hizalanır.
+ * - Motor, tekerlek, fren ve koltuklar önce basit geometriyle kurulur; Blender parça kiti
+ *   (bkz. partKit.ts) yüklenince yerlerine geçer. Kit yüklenemezse basit geometri kalır.
  */
 export function buildMechanicalChassis(
   cfg: BodyCfg,
@@ -48,6 +51,8 @@ export function buildMechanicalChassis(
   const wheelMeshGroups: THREE.Group[] = [];
   const solidMats: MechanicalMatEntry[] = [];
   const disposables: { dispose: () => void }[] = [];
+  /** Kit gelince çalışacak değişimler — her biri kendi yer tutucularını kaldırır. */
+  const kitSwaps: ((kit: PartKit) => void)[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     disposables.push(g);
@@ -83,6 +88,12 @@ export function buildMechanicalChassis(
   ): void => {
     obj.position.set(wx - parent.position.x, wy - parent.position.y, wz - parent.position.z);
     parent.add(obj);
+  };
+
+  const kitMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, scale = 1): THREE.Mesh => {
+    const m = new THREE.Mesh(geo, mat);
+    m.scale.setScalar(scale);
+    return m;
   };
 
   const makeTube = (
@@ -159,9 +170,10 @@ export function buildMechanicalChassis(
   blockMesh.castShadow = true;
   addLocal(motorGroup, blockMesh, emx, e.y0 + eH * 0.46, 0);
 
+  const sumpMat = makeMat("motor", { color: 0x1e293b, metalness: 0.7, roughness: 0.45 });
   const sumpMesh = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(eLen * 0.82, 0.13, e.halfZ * 1.15)),
-    makeMat("motor", { color: 0x1e293b, metalness: 0.7, roughness: 0.45 }),
+    sumpMat,
   );
   addLocal(motorGroup, sumpMesh, emx, e.y0 - 0.04, 0);
 
@@ -190,6 +202,7 @@ export function buildMechanicalChassis(
   const plenum = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.048, eLen * 0.72, 14)), motorMetalMat);
   plenum.rotation.z = Math.PI / 2;
   addLocal(motorGroup, plenum, emx, e.y1 + 0.095, -e.halfZ * 0.68);
+  const runners: THREE.Mesh[] = [];
   for (let i = 0; i < 4; i++) {
     const rx = e.x0 + 0.1 + (i / 3) * (eLen - 0.2);
     const runner = makeTube(
@@ -205,15 +218,32 @@ export function buildMechanicalChassis(
     );
     runner.position.sub(motorGroup.position);
     motorGroup.add(runner);
+    runners.push(runner);
   }
 
-  // Şanzıman gövdesi (konik)
+  // Şanzıman gövdesi (konik — geniş ucu motora bakar)
   const gbox = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.16, 0.11, 0.44, 14)),
+    trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.44, 14)),
     motorMetalMat,
   );
   gbox.rotation.z = Math.PI / 2;
   addLocal(motorGroup, gbox, e.x0 - 0.22, e.y0 + 0.08, 0);
+
+  kitSwaps.push((kit) => {
+    motorGroup.remove(blockMesh, sumpMesh, headMesh, coverMesh, plenum, gbox, ...runners);
+    const pieces: [THREE.BufferGeometry, THREE.Material][] = [
+      [kit.engine_block, aluBlockMat],
+      [kit.engine_sump, sumpMat],
+      [kit.engine_head, motorMetalMat],
+      [kit.engine_cover, valveCoverMat],
+      [kit.engine_gearbox, motorMetalMat],
+    ];
+    for (const [geo, mat] of pieces) {
+      const m = kitMesh(geo, mat, eLen / 0.55); // kit 0,55 m nominal uzunlukta modellendi
+      m.castShadow = true;
+      addLocal(motorGroup, m, emx, e.y1, 0);
+    }
+  });
 
   // Ön kasnak & V kayışı takımı
   const pulleyX = e.x1 + 0.015;
@@ -322,6 +352,9 @@ export function buildMechanicalChassis(
   const rotorMat = makeMat("fren", { color: 0xa8b3c2, metalness: 0.92, roughness: 0.24, opacity: 0.98 });
   const caliperMat = makeMat("fren", { color: 0xef4444, metalness: 0.58, roughness: 0.28, opacity: 0.98 });
   const rearRotorMat = makeMat(null, { color: 0x94a3b8, metalness: 0.88, roughness: 0.28, opacity: 0.92 });
+  const hatMat = makeMat("fren", { color: 0x475569, metalness: 0.82, roughness: 0.34, opacity: 0.96 });
+  const boosterMat = makeMat("fren", { color: 0x1e293b, metalness: 0.4, roughness: 0.5, opacity: 0.95 });
+  const reservoirMat = makeMat("fren", { color: 0xe2e8f0, metalness: 0.08, roughness: 0.35, opacity: 0.72 });
   const rotorGeo = trackGeo(new THREE.CylinderGeometry(wR * 0.54, wR * 0.54, 0.024, 28));
   const rotorHatGeo = trackGeo(new THREE.CylinderGeometry(wR * 0.26, wR * 0.28, 0.04, 16));
   const caliperGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.135, 0.072));
@@ -358,7 +391,7 @@ export function buildMechanicalChassis(
         spoke.rotation.y = -a;
         wGroup.add(spoke);
       }
-      const lug = new THREE.Mesh(lugGeo, darkMetalMat);
+      const lug = new THREE.Mesh(lugGeo, rimDarkMat);
       lug.position.set(Math.cos(baseAngle) * wR * 0.125, outY * 1.0, Math.sin(baseAngle) * wR * 0.125);
       wGroup.add(lug);
     }
@@ -371,7 +404,7 @@ export function buildMechanicalChassis(
     const dGroup = new THREE.Group();
     const rMesh = new THREE.Mesh(rotorGeo, w.front ? rotorMat : rearRotorMat);
     rMesh.rotation.x = Math.PI / 2;
-    const hMesh = new THREE.Mesh(rotorHatGeo, darkMetalMat);
+    const hMesh = new THREE.Mesh(rotorHatGeo, w.front ? hatMat : darkMetalMat);
     hMesh.rotation.x = Math.PI / 2;
     const cal = new THREE.Mesh(caliperGeo, w.front ? caliperMat : steelMat);
     cal.position.set((w.front ? 1 : -1) * wR * 0.36, wR * 0.24, 0);
@@ -382,16 +415,40 @@ export function buildMechanicalChassis(
       wCenterZ - w.side * 0.02 - targetGrp.position.z,
     );
     targetGrp.add(dGroup);
+
+    kitSwaps.push((kit) => {
+      wGroup.clear();
+      const pieces: [THREE.BufferGeometry, THREE.Material][] = [
+        [kit.wheel_tire, tireMat],
+        [kit.wheel_alloy, alloyMat],
+        [kit.wheel_dark, rimDarkMat],
+      ];
+      for (const [geo, mat] of pieces) {
+        const m = kitMesh(geo, mat, wR);
+        // Dış yüz +Y'dedir; sol tekerlekte aynalama yerine çevrilir (yüzey yönü bozulmaz)
+        if (w.side < 0) m.rotation.x = Math.PI;
+        m.castShadow = geo === kit.wheel_tire;
+        wGroup.add(m);
+      }
+
+      dGroup.clear();
+      const rotor = kitMesh(kit.brake_rotor, w.front ? rotorMat : rearRotorMat, wR);
+      const hat = kitMesh(kit.brake_hat, w.front ? hatMat : darkMetalMat, wR);
+      if (w.side < 0) hat.rotation.y = Math.PI;
+      const caliper = kitMesh(kit.brake_caliper, w.front ? caliperMat : steelMat, wR);
+      if (!w.front) caliper.rotation.y = Math.PI; // arka kaliper diskin arka tarafında
+      dGroup.add(rotor, hat, caliper);
+    });
   }
 
   // Fren servosu (booster) + merkez silindir + hidrolik kabı (motor bölmesi arka duvar)
-  const booster = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.115, 0.08, 18)), hoseMat);
+  const booster = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.115, 0.08, 18)), boosterMat);
   booster.rotation.z = Math.PI / 2;
   addLocal(brakeGroup, booster, e.x0 - 0.18, e.y1 - 0.05, 0.24);
   const masterCyl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.14, 12)), rotorMat);
   masterCyl.rotation.z = Math.PI / 2;
   addLocal(brakeGroup, masterCyl, e.x0 - 0.08, e.y1 - 0.05, 0.24);
-  const brakeFluid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.09, 12)), tankCoolantMat);
+  const brakeFluid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.09, 12)), reservoirMat);
   addLocal(brakeGroup, brakeFluid, e.x0 - 0.07, e.y1 + 0.02, 0.24);
 
   // ==================== 5. AMORTİSÖR & SÜSPANSİYON (amortisor) ====================
@@ -481,7 +538,7 @@ export function buildMechanicalChassis(
   for (let i = 0; i < 4; i++) {
     const cx = e.x0 + 0.1 + (i / 3) * (eLen - 0.2);
     const coil = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.044, 0.045, 0.065)), redCableMat);
-    addLocal(elecGroup, coil, cx, e.y1 + 0.115, 0);
+    addLocal(elecGroup, coil, cx, e.y1 + 0.105, 0);
   }
 
   // Sigorta kutusu
@@ -579,11 +636,15 @@ export function buildMechanicalChassis(
     cush.position.set(0.16, 0, 0);
     const back = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.5, 0.38)), interiorMat);
     back.position.set(-0.06, 0.26, 0);
-    back.rotation.z = -0.14;
+    back.rotation.z = 0.14; // sırtlık arkaya (-X) yatar
     const head = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.14, 0.2)), interiorMat);
     head.position.set(-0.11, 0.57, 0);
     sg.add(cush, back, head);
     group.add(sg);
+    kitSwaps.push((kit) => {
+      sg.clear();
+      sg.add(kitMesh(kit.seat_body, interiorMat));
+    });
   };
   makeSeat(0.1, -0.34);
   makeSeat(0.1, 0.34);
@@ -601,7 +662,24 @@ export function buildMechanicalChassis(
   steering.rotation.z = -0.35;
   group.add(steering);
 
+  let disposed = false;
+  const applyKit = (kit: PartKit): void => {
+    for (const swap of kitSwaps) swap(kit);
+  };
+  const cached = getPartKit();
+  if (cached) {
+    applyKit(cached);
+  } else {
+    loadPartKit().then(
+      (kit) => {
+        if (!disposed) applyKit(kit);
+      },
+      (err: unknown) => console.warn("3B parça kiti yüklenemedi, basit geometriyle sürüyor:", err),
+    );
+  }
+
   const dispose = (): void => {
+    disposed = true;
     for (const d of disposables) d.dispose();
   };
 
