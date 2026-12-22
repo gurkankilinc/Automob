@@ -1,12 +1,37 @@
 <configuration>
+    <!-- Günlükler: konsol + LOG_DIR (varsayılan logs/). Günlük ve 10 MB'ta bölünür, 14 gün / 200 MB saklanır. -->
+    <property name="DIR" value="${LOG_DIR:-logs}"/>
+    <property name="LINE" value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{istek:--}] %logger{24} - %msg%n"/>
+
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder>
-            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{24} - %msg%n</pattern>
-        </encoder>
+        <encoder><pattern>${LINE}</pattern></encoder>
     </appender>
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${DIR}/automob.log</file>
+        <encoder><charset>UTF-8</charset><pattern>${LINE}</pattern></encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${DIR}/automob.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>200MB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
+    <!-- Yalnızca çökme/donma/kasma/hata olayları -->
+    <appender name="OLAY" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${DIR}/olaylar.log</file>
+        <encoder><charset>UTF-8</charset><pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %msg%n</pattern></encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${DIR}/olaylar.%d{yyyy-MM}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>6</maxHistory>
+            <totalSizeCap>60MB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
+
     <root level="INFO">
         <appender-ref ref="STDOUT"/>
+        <appender-ref ref="FILE"/>
     </root>
+    <logger name="automob.olay" level="INFO"><appender-ref ref="OLAY"/></logger>
     <logger name="io.netty" level="WARN"/>
-    <logger name="io.ktor.server.plugins.callloging.CallLogging" level="INFO"/>
 </configuration>

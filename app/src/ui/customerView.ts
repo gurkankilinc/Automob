@@ -1,5 +1,6 @@
 import type { RegionId } from "../scene/carWireframe";
-import { store, formatTL, formatDate } from "../state/store";
+import { store, formatTL, formatDate, type PendingSuggestion } from "../state/store";
+import { keepFocus, makeActivatable } from "./a11y";
 import { REGION_LABELS } from "../data/catalog";
 import { renderThumbs } from "./photos";
 import { renderReminderList } from "./reminderList";
@@ -9,30 +10,36 @@ import { escapeHtml } from "./escapeHtml";
 /** Müşteri görünümü: sağlık halkası + bakım takvimi + tıklanabilir zaman çizelgesi (tasarım §04). */
 export function initCustomerView(opts: {
   onTimelineRegionClick: (id: RegionId) => void;
-}): void {
+}): { highlightRegion: (id: RegionId | null) => void } {
   const healthEl = document.getElementById("health")!;
   const chipsEl = document.getElementById("health-chips")!;
   const reminderListEl = document.getElementById("cust-reminder-list")!;
   const timelineEl = document.getElementById("timeline")!;
+  let activeHighlight: RegionId | null = null;
+
+  function applyHighlight(): void {
+    const els = document.querySelectorAll<HTMLElement>(
+      "#cust-reminder-list [data-region], #timeline [data-region]",
+    );
+    let firstMatch: HTMLElement | null = null;
+    for (const el of els) {
+      const matched = activeHighlight !== null && el.dataset.region === activeHighlight;
+      el.classList.toggle("is-highlighted", matched);
+      if (matched && !firstMatch) firstMatch = el;
+    }
+    firstMatch?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   function render(): void {
-    const cartSuggestions = store.cart.filter((i) => i.kind === "oneri");
-    const suggestions: {
-      region: RegionId; title: string; price: number; note?: string; photos?: string[];
-    }[] = store.suggestions.map((s) => ({
-      region: s.region, title: s.title, price: s.price, note: s.note,
-    }));
-    for (const c of cartSuggestions) {
-      if (!suggestions.some((s) => s.region === c.region && s.title === c.title)) {
-        suggestions.push({ region: c.region, title: c.title, price: c.price, note: c.note, photos: c.photos });
-      }
-    }
-
+    const suggestions = store.pendingSuggestions();
     const pending = suggestions.length;
     const overdue = store.reminders.filter((r) => r.status === "gecikti").length;
     const dueSoon = store.reminders.filter((r) => r.status === "yaklasiyor").length;
     const score = Math.max(0, 10 - overdue * 2 - dueSoon - pending);
-    const frac = score / 10;
+    // Hiç bakım kaydı yoksa araç "10/10 güncel" değil, durumu bilinmiyor demektir
+    const unknown = store.reminders.filter((r) => r.status === "bilinmiyor").length;
+    const noData = unknown === store.reminders.length;
+    const frac = noData ? 0 : score / 10;
     const circ = 2 * Math.PI * 22;
     healthEl.innerHTML =
       `<svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true">
@@ -42,21 +49,40 @@ export function initCustomerView(opts: {
                  stroke-linecap="round" transform="rotate(-90 30 30)"/>
        </svg>
        <div>
-         <div class="num">${score}/10</div>
-         <div class="lbl">bakım kalemi güncel</div>
+         <div class="num">${noData ? "—" : `${score}/10`}</div>
+         <div class="lbl">${noData ? "bakım durumu bilinmiyor" : "bakım puanı"}</div>
        </div>`;
 
     const urgent = store.reminders.filter((r) => r.status === "gecikti" || r.status === "yaklasiyor");
     const chips: string[] = [];
     for (const r of urgent) chips.push(`<span class="hchip warn"><span class="d"></span>${escapeHtml(chipText(r))}</span>`);
     if (pending > 0) chips.push(`<span class="hchip warn"><span class="d"></span>${pending} öneri karar bekliyor</span>`);
-    if (chips.length === 0) chips.push(`<span class="hchip ok"><span class="d"></span>Tüm bakımlar güncel</span>`);
+    if (noData) chips.push(`<span class="hchip"><span class="d"></span>Henüz bakım kaydı yok</span>`);
+    else if (chips.length === 0) {
+      chips.push(`<span class="hchip ok"><span class="d"></span>${unknown > 0 ? "Kayıtlı" : "Tüm"} bakımlar güncel</span>`);
+    }
     chipsEl.innerHTML = chips.join("");
 
     renderReminderList(reminderListEl, store.reminders, {
       onRowClick: (region) => opts.onTimelineRegionClick(region as RegionId),
     });
 
+    keepFocus(timelineEl, () => renderTimeline(suggestions));
+    applyHighlight();
+  }
+
+  /** Satır metni; bölgesi olan satırda metin klavyeyle de etkinleşir. */
+  function rowText(text: string, linked: boolean): HTMLElement {
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    const label = document.createElement("span");
+    label.textContent = text;
+    if (linked) makeActivatable(label);
+    txt.appendChild(label);
+    return txt;
+  }
+
+  function renderTimeline(suggestions: PendingSuggestion[]): void {
     timelineEl.innerHTML = "";
 
     if (suggestions.length > 0) {
@@ -66,9 +92,8 @@ export function initCustomerView(opts: {
       for (const s of suggestions) {
         const row = document.createElement("div");
         row.className = "tl-item oneri linked";
-        const txt = document.createElement("span");
-        txt.className = "txt";
-        txt.textContent = `${s.title} — önerildi${s.note ? ` (${s.note})` : ""}`;
+        row.dataset.region = s.region;
+        const txt = rowText(`${s.title} — önerildi${s.note ? ` (${s.note})` : ""}`, true);
         row.innerHTML = `<span class="tdot"></span>`;
         row.appendChild(txt);
         if (s.photos?.length) txt.appendChild(renderThumbs(s.photos));
@@ -93,9 +118,8 @@ export function initCustomerView(opts: {
       for (const item of rec.items) {
         const row = document.createElement("div");
         row.className = `tl-item${item.region ? " linked" : ""}`;
-        const txt = document.createElement("span");
-        txt.className = "txt";
-        txt.textContent = item.title;
+        if (item.region) row.dataset.region = item.region;
+        const txt = rowText(item.note ? `${item.title} (${item.note})` : item.title, item.region !== null);
         row.innerHTML = `<span class="tdot"></span>`;
         row.appendChild(txt);
         if (item.photos?.length) txt.appendChild(renderThumbs(item.photos));
@@ -118,4 +142,11 @@ export function initCustomerView(opts: {
 
   store.subscribe(render);
   render();
+
+  return {
+    highlightRegion(id: RegionId | null) {
+      activeHighlight = id;
+      applyHighlight();
+    },
+  };
 }

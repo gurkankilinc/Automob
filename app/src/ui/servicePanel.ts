@@ -7,12 +7,15 @@ import { showToast } from "./toast";
 import { renderThumbs } from "./photos";
 import { renderReminderList } from "./reminderList";
 import { escapeHtml } from "./escapeHtml";
+import { keepFocus, makeActivatable } from "./a11y";
 
 const MODE_CHIP: Record<string, string> = { done: "Değişti", suggest: "Öneri", off: "—" };
 
 /** Servis paneli: araç kartı + bölge listesi (sol) ve işlem sepeti (sağ). */
 export function initServicePanel(opts: {
   onRegionRowClick: (id: RegionId) => void;
+  onKaportaClick?: () => void;
+  focusedRegion?: () => RegionId | null;
   onCartChanged: () => void;
   onSaveAndReport: () => void;
   /** Servis girişinde okunan km değiştirildi — kalıcılaştırma çağıranın işi. */
@@ -33,15 +36,17 @@ export function initServicePanel(opts: {
   function renderRegions(): void {
     regionList.innerHTML = "";
     let active = 0;
+    const focused = opts.focusedRegion?.() ?? null;
     for (const id of interactive) {
       const mode = store.regionMode(id);
       if (mode !== "off") active++;
       const li = document.createElement("li");
-      li.className = `interactive mode-${mode}`;
+      li.className = `interactive mode-${mode}${focused === id ? " focused" : ""}`;
       li.innerHTML =
         `<span class="dot"></span><span class="name">${escapeHtml(REGION_LABELS[id])}</span>` +
         `<span class="chip">${escapeHtml(MODE_CHIP[mode])}</span>`;
       li.addEventListener("click", () => opts.onRegionRowClick(id));
+      makeActivatable(li.querySelector<HTMLElement>(".name")!);
       const add = document.createElement("button");
       add.className = "add";
       add.textContent = "+";
@@ -56,8 +61,15 @@ export function initServicePanel(opts: {
     }
     for (const name of staticRegions) {
       const li = document.createElement("li");
-      li.className = "static";
-      li.innerHTML = `<span class="dot"></span><span class="name">${escapeHtml(name)}</span>`;
+      li.className = opts.onKaportaClick ? "interactive mode-off" : "static";
+      li.innerHTML =
+        `<span class="dot"></span><span class="name">${escapeHtml(name)}</span>` +
+        (opts.onKaportaClick ? `<span class="chip">Sekme →</span>` : "");
+      if (opts.onKaportaClick) {
+        li.title = "Kaporta / Boya Durumu sekmesine git";
+        li.addEventListener("click", () => opts.onKaportaClick!());
+        makeActivatable(li.querySelector<HTMLElement>(".name")!);
+      }
       regionList.appendChild(li);
     }
     regionCount.textContent = `${active} aktif`;
@@ -109,8 +121,8 @@ export function initServicePanel(opts: {
 
   function render(): void {
     renderVehicleCard();
-    renderRegions();
-    renderCart();
+    keepFocus(regionList, renderRegions);
+    keepFocus(cartList, renderCart);
     renderReminderList(reminderListEl, store.reminders, {
       limit: 3,
       onRowClick: (region) => openCatalog(region as RegionId),
@@ -139,6 +151,7 @@ export function initServicePanel(opts: {
       e.preventDefault();
       cartKm.blur();
     } else if (e.key === "Escape") {
+      e.stopPropagation(); // yalnızca girişi geri al, sahne odağı kalsın
       cartKm.value = String(demoVehicle.km);
       cartKm.blur();
     }

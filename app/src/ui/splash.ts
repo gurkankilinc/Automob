@@ -6,14 +6,11 @@
  * En az MIN_MS kadar durur (yanıp sönmesin), iş daha uzun sürerse iş bitene kadar bekler.
  */
 
+import { reducedMotion } from "../state/prefs";
 import { wheelSvg, wordmark } from "./brandArt";
 
 const MIN_MS = 700;
 const STEPS = ["Sahne hazırlanıyor", "Araç dosyası alınıyor", "Panel açılıyor"];
-
-function reduced(): boolean {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 function build(el: HTMLElement): void {
   el.innerHTML = `
@@ -31,7 +28,7 @@ function build(el: HTMLElement): void {
  */
 export async function runSplash(work: () => Promise<void>): Promise<void> {
   const el = document.getElementById("splash");
-  if (!el || reduced()) {
+  if (!el || reducedMotion()) {
     await work();
     return;
   }

@@ -24,7 +24,7 @@ export interface ServiceRecord {
   /** ISO 8601 (yyyy-MM-dd). Ekrandaki biçim formatDate() ile üretilir. */
   dateIso: string;
   km: number;
-  items: { region: RegionId | null; title: string; price: number | null; photos?: string[] }[];
+  items: { region: RegionId | null; title: string; price: number | null; note?: string; photos?: string[] }[];
 }
 
 let nextId = 1;
@@ -89,12 +89,8 @@ export interface SuggestionItem {
   note?: string;
 }
 
-function localDateIso(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
+/** Karar bekleyen öneri — sunucudan ya da sepetten gelebilir. */
+export type PendingSuggestion = Omit<SuggestionItem, "id"> & { photos?: string[] };
 
 export const store = {
   cart: [] as CartItem[],
@@ -193,20 +189,32 @@ export const store = {
     this.notify();
   },
 
-  /** İşlem kalemleri kayda geçer; öneriler sepette kalır (karar bekliyor). */
-  save(km: number): ServiceRecord | null {
-    const done = this.cart.filter((i) => i.kind === "islem");
-    if (done.length === 0) return null;
-    const record: ServiceRecord = {
-      dateIso: localDateIso(new Date()),
-      km,
-      items: done.map((i) => ({ region: i.region, title: i.title, price: i.price, photos: i.photos })),
-    };
+  /**
+   * Sunucunun onayladığı kaydı geçmişe işler ve kaydedilen kalemleri sepetten düşürür.
+   * Yalnızca kayıt başarılı olduktan sonra çağrılır; hata durumunda sepete dokunulmaz.
+   */
+  commitRecord(record: ServiceRecord, savedIds: readonly number[]): void {
     this.history.unshift(record);
-    this.cart = this.cart.filter((i) => i.kind === "oneri");
-    persistCart(); // kaydedilen kalemler düştü; karar bekleyen öneriler taslakta kalır
+    this.cart = this.cart.filter((i) => !savedIds.includes(i.id));
+    this.suggestions = this.suggestions.filter(
+      (s) => !record.items.some((i) => i.region === s.region && i.title === s.title),
+    );
+    persistCart(); // karar bekleyen öneriler taslakta kalır
     this.notify();
-    return record;
+  },
+
+  /** Sunucu + sepet önerileri, tekrarsız. İşlem olarak sepete alınmış kalem artık karar beklemez. */
+  pendingSuggestions(): PendingSuggestion[] {
+    const out: PendingSuggestion[] = this.suggestions.map((s) => ({
+      region: s.region, title: s.title, price: s.price, note: s.note,
+    }));
+    for (const c of this.cart) {
+      if (c.kind !== "oneri" || out.some((s) => s.region === c.region && s.title === c.title)) continue;
+      out.push({ region: c.region, title: c.title, price: c.price, note: c.note, photos: c.photos });
+    }
+    return out.filter(
+      (s) => !this.cart.some((c) => c.kind === "islem" && c.region === s.region && c.title === s.title),
+    );
   },
 
   /** Sepetten veya sunucu önerilerinden türetilen bölge durumu: işlem > öneri > kapalı. */

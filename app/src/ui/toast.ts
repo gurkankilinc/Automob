@@ -1,3 +1,5 @@
+import { prefs } from "../state/prefs";
+
 let timer: number | undefined;
 
 export function showToast(msg: string): void {
@@ -5,5 +7,5 @@ export function showToast(msg: string): void {
   el.textContent = msg;
   el.classList.add("show");
   window.clearTimeout(timer);
-  timer = window.setTimeout(() => el.classList.remove("show"), 2800);
+  timer = window.setTimeout(() => el.classList.remove("show"), prefs.get().toastMs);
 }

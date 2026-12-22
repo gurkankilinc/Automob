@@ -8,11 +8,30 @@ export interface ApiService {
   name: string;
   tagline: string;
   phone: string;
+  reminderKm: number;
+  reminderDays: number;
+  intervals: Record<string, { km: number | null; months: number | null }>;
+}
+
+export type ApiIncidentKind = "cokme" | "donma" | "kasma" | "hata";
+
+export interface ApiIncident {
+  id: number;
+  source: "sunucu" | "tarayici";
+  kind: ApiIncidentKind;
+  message: string;
+  detail: string | null;
+  page: string | null;
+  user: string | null;
+  count: number;
+  firstAt: string;
+  lastAt: string;
 }
 
 /** Backend'deki BodyType enum'u ile birebir — scene/carWireframe.ts BodyType ile de eşleşir. */
 export type ApiBodyType =
-  | "sedan" | "hatchback" | "suv" | "minibus" | "kamyon" | "otobus" | "tir" | "motor";
+  | "sedan" | "hatchback" | "suv" | "panelvan" | "pickup"
+  | "minibus" | "kamyon" | "otobus" | "tir" | "motor";
 
 export interface ApiVehicle {
   plate: string;
@@ -20,6 +39,7 @@ export interface ApiVehicle {
   year: number;
   vin: string;
   bodyType: ApiBodyType;
+  color?: string | null;
   km: number;
   owner: string;
   phone: string;
@@ -51,6 +71,7 @@ export interface ApiRecordItem {
   title: string;
   price: number | null;
   photos?: string[] | null;
+  note?: string | null;
 }
 
 export interface ApiRecord {
@@ -119,19 +140,66 @@ export class ApiHttpError extends Error {
 }
 
 let token: string | null = null;
+let onUnauthorized: (() => void) | null = null;
 
-async function j<T>(path: string, opts?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(opts?.headers as Record<string, string> | undefined),
+/** Yavaş, yanıtsız ya da ulaşılamayan istekler (sorun kayıtları için). */
+type ApiTrouble = "yavas" | "zaman-asimi" | "baglanti";
+let onTrouble: ((kind: ApiTrouble, request: string, ms: number) => void) | null = null;
+
+const SLOW_MS = 4000;
+/** Yanıt vermeyen sunucu arayüzü sonsuza dek bekletmesin. */
+const TIMEOUT_MS = 20_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+async function request(path: string, opts: RequestInit): Promise<Response> {
+  const ctrl = new AbortController();
+  const upload = opts.body instanceof FormData;
+  const timer = setTimeout(() => ctrl.abort(), upload ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
+  const started = performance.now();
+  // Kayıt gönderiminin kendi sorunu yeni kayıt doğurmasın
+  const trouble = (kind: ApiTrouble) => {
+    if (!path.startsWith("/logs")) onTrouble?.(kind, `${opts.method ?? "GET"} ${path}`, performance.now() - started);
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(BASE + path, { ...opts, headers });
+  try {
+    const res = await fetch(BASE + path, { ...opts, signal: ctrl.signal });
+    if (!upload && performance.now() - started > SLOW_MS) trouble("yavas");
+    return res;
+  } catch (e) {
+    trouble(ctrl.signal.aborted ? "zaman-asimi" : "baglanti");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function send(path: string, opts?: RequestInit): Promise<Response> {
+  const sentToken = token;
+  const headers: Record<string, string> = {};
+  if (typeof opts?.body === "string") headers["Content-Type"] = "application/json";
+  if (sentToken) headers.Authorization = `Bearer ${sentToken}`;
+  const res = await request(path, { ...opts, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => null) as { error?: string } | null;
+    // Oturum açıkken gelen 401: token süresi dolmuş. /auth/* yanıtlarını giriş ekranı ele alır.
+    if (res.status === 401 && sentToken && sentToken === token && !path.startsWith("/auth/")) onUnauthorized?.();
     throw new ApiHttpError(res.status, body?.error ?? `API ${res.status} @ ${path}`);
   }
-  return (await res.json()) as T;
+  return res;
+}
+
+async function j<T>(path: string, opts?: RequestInit): Promise<T> {
+  return (await (await send(path, opts)).json()) as T;
+}
+
+/** Sunucu fotoğrafı kökensiz yol olarak saklar (`/uploads/ad.png`); tarayıcı için tam adrese çevrilir. */
+function withPhotoOrigin(rec: ApiRecord): ApiRecord {
+  return {
+    ...rec,
+    items: rec.items.map((i) => ({
+      ...i,
+      photos: i.photos?.map((u) => (u.startsWith("/uploads/") ? ORIGIN + u : u)),
+    })),
+  };
 }
 
 export const api = {
@@ -139,6 +207,15 @@ export const api = {
 
   setToken(t: string | null): void {
     token = t;
+  },
+
+  /** Oturum sunucu tarafından reddedildiğinde (401) çağrılır. */
+  setUnauthorizedHandler(fn: () => void): void {
+    onUnauthorized = fn;
+  },
+
+  setTroubleHandler(fn: NonNullable<typeof onTrouble>): void {
+    onTrouble = fn;
   },
 
   async ping(timeoutMs = 1500): Promise<boolean> {
@@ -157,11 +234,25 @@ export const api = {
     j<ApiLoginResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   me: () => j<ApiMeResponse>("/auth/me"),
 
+  updateMe: (name: string) => j<ApiMeResponse>("/auth/me", { method: "PATCH", body: JSON.stringify({ name }) }),
+  changePassword: (current: string, next: string) =>
+    j<ApiLoginResponse>("/auth/password", { method: "POST", body: JSON.stringify({ current, next }) }),
+
+  getIncidents: () => j<ApiIncident[]>("/logs?limit=200"),
+  async sendIncidents(list: { kind: ApiIncidentKind; message: string; detail?: string; page?: string; count: number }[]): Promise<void> {
+    await send("/logs", { method: "POST", body: JSON.stringify(list) });
+  },
+  async clearIncidents(): Promise<void> {
+    await send("/logs", { method: "DELETE" });
+  },
+
   getService: () => j<ApiService>("/service"),
+  saveService: (body: ApiService) => j<ApiService>("/service", { method: "PUT", body: JSON.stringify(body) }),
   getCatalog: () => j<ApiCatalog>("/catalog"),
   getMyVehicles: () => j<ApiVehicle[]>("/my/vehicles"),
   getVehicle: (plate: string) => j<ApiVehicle>(`/vehicles/${encodeURIComponent(plate)}`),
-  getRecords: (plate: string) => j<ApiRecord[]>(`/vehicles/${encodeURIComponent(plate)}/records`),
+  getRecords: async (plate: string) =>
+    (await j<ApiRecord[]>(`/vehicles/${encodeURIComponent(plate)}/records`)).map(withPhotoOrigin),
   getSuggestions: (plate: string) => j<ApiSuggestion[]>(`/vehicles/${encodeURIComponent(plate)}/suggestions`),
   createSuggestion: (
     plate: string,
@@ -172,16 +263,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   async deleteSuggestion(plate: string, id: number): Promise<void> {
-    const headers: Record<string, string> = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(`${BASE}/vehicles/${encodeURIComponent(plate)}/suggestions/${id}`, {
-      method: "DELETE",
-      headers,
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => null) as { error?: string } | null;
-      throw new ApiHttpError(res.status, body?.error ?? `API ${res.status} @ DELETE suggestion`);
-    }
+    await send(`/vehicles/${encodeURIComponent(plate)}/suggestions/${id}`, { method: "DELETE" });
   },
   getReminders: (plate: string) => j<ApiReminder[]>(`/vehicles/${encodeURIComponent(plate)}/reminders`),
 
@@ -195,17 +277,17 @@ export const api = {
    * Araç alanlarını kısmi günceller (servis girişi km'si / kasa tipi düzeltmesi).
    * Sunucu km'yi geriye almaz — çağıran taraf dönen aracı esas almalı.
    */
-  updateVehicle: (plate: string, body: { km?: number; bodyType?: ApiBodyType }) =>
+  updateVehicle: (plate: string, body: { km?: number; bodyType?: ApiBodyType; color?: string }) =>
     j<ApiVehicle>(`/vehicles/${encodeURIComponent(plate)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
 
-  createRecord: (plate: string, body: { km: number; items: ApiRecordItem[] }) =>
-    j<ApiRecord>(`/vehicles/${encodeURIComponent(plate)}/records`, {
+  createRecord: async (plate: string, body: { km: number; items: ApiRecordItem[]; requestId: string }) =>
+    withPhotoOrigin(await j<ApiRecord>(`/vehicles/${encodeURIComponent(plate)}/records`, {
       method: "POST",
       body: JSON.stringify(body),
-    }),
+    })),
 
   getPanels: (plate: string) => j<ApiPanelStatus[]>(`/vehicles/${encodeURIComponent(plate)}/panels`),
 
@@ -221,14 +303,7 @@ export const api = {
     for (const file of files) {
       const form = new FormData();
       form.append("file", file);
-      const headers: Record<string, string> = {};
-      if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await fetch(BASE + "/uploads", { method: "POST", headers, body: form });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null) as { error?: string } | null;
-        throw new ApiHttpError(res.status, body?.error ?? `Yükleme başarısız (${res.status})`);
-      }
-      const data = (await res.json()) as { urls: string[] };
+      const data = await j<{ urls: string[] }>("/uploads", { method: "POST", body: form });
       urls.push(...data.urls.map((u) => ORIGIN + u));
     }
     return urls;

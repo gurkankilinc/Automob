@@ -1,6 +1,13 @@
 export type Theme = "light" | "dark";
+/** "system": cihazın açık/koyu ayarını izler. */
+export type ThemeChoice = Theme | "system";
 
 const STORAGE_KEY = "automob_theme";
+const systemLight = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: light)") : null;
+
+function resolve(choice: ThemeChoice): Theme {
+  return choice === "system" ? (systemLight?.matches ? "light" : "dark") : choice;
+}
 
 function apply(theme: Theme): void {
   if (typeof document === "undefined") return;
@@ -16,28 +23,34 @@ function apply(theme: Theme): void {
 export const theme = {
   /** Sayfa açılışında en erken çağrılmalı (flaş önlemek için main.ts importundan önce). */
   init(): Theme {
-    const stored = typeof localStorage !== "undefined" ? (localStorage.getItem(STORAGE_KEY) as Theme | null) : null;
-    const current: Theme = stored === "light" ? "light" : "dark";
+    const current = resolve(this.choice());
     apply(current);
     return current;
   },
 
-  current(): Theme {
-    if (typeof document === "undefined") return "dark";
-    const attr = document.documentElement.getAttribute("data-theme") || document.body.getAttribute("data-theme");
-    if (attr) return attr === "light" ? "light" : "dark";
-    return document.documentElement.classList.contains("theme-light") ? "light" : "dark";
+  /** Kullanıcının seçimi; hiç seçim yapmadıysa koyu. */
+  choice(): ThemeChoice {
+    const v = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+    return v === "light" || v === "system" ? v : "dark";
   },
 
-  toggle(): Theme {
-    const next: Theme = this.current() === "light" ? "dark" : "light";
-    apply(next);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(STORAGE_KEY, next);
-    }
-    return next;
+  set(choice: ThemeChoice): void {
+    localStorage.setItem(STORAGE_KEY, choice);
+    apply(resolve(choice));
+  },
+
+  current(): Theme {
+    if (typeof document === "undefined") return "dark";
+    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  },
+
+  toggle(): void {
+    this.set(this.current() === "light" ? "dark" : "light");
   },
 };
 
 // Modül import edilir edilmez uygulanır
 theme.init();
+systemLight?.addEventListener("change", () => {
+  if (theme.choice() === "system") theme.init();
+});

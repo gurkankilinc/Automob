@@ -50,6 +50,14 @@ java {
     targetCompatibility = JavaVersion.VERSION_11
 }
 
+// Yerel geliştirme kipi: bilinen JWT anahtarı + demo hesapları (bkz. AuthConfig.isDev)
+tasks.named<JavaExec>("run") {
+    environment("AUTOMOB_DEV", "true")
+    // Sanal makinenin kendisi çökerse raporu günlüklerin yanına yazsın
+    jvmArgs("-XX:ErrorFile=logs/jvm-cokme-%p.log")
+}
+
 tasks.test {
     useJUnitPlatform()
+    environment("AUTOMOB_DEV", "true")
 }

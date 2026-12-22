@@ -13,22 +13,27 @@ bilerek ilerlemek.
 
 ```
 vehicles(plate PK, customer_id UNIQUE, display_plate, model, year, vin, body_type,
-         km, owner, phone, owner_email)
+         km, owner, phone, owner_email, color)
    │
-   ├─< service_records(id PK, vehicle_plate FK, date_iso, km)
-   │        └─< record_items(id PK, record_id FK, region, title, price, photos_json)
+   ├─< service_records(id PK, vehicle_plate FK, date_iso, km, request_id UNIQUE?)
+   │        └─< record_items(id PK, record_id FK, region, title, price, photos_json, note)
    ├─< suggestions(id PK, vehicle_plate FK, region, title, price, note)
    └─< body_panels(id PK, vehicle_plate FK, panel_id, state, note,
                    updated_at, updated_by)   ⟵ (vehicle_plate, panel_id) UNIQUE
 
-users(id PK, email UNIQUE, password_hash, role, display_name)
+users(id PK, email UNIQUE, password_hash, role, display_name, token_version)
+
+app_settings(key PK, value)        ⟵ servis bilgisi, uyarı eşikleri, değişen aralıklar (JSON)
+incidents(id PK, source, kind, message, detail, page, user_email, count,
+          first_at, last_at)       ⟵ çökme/donma/kasma kayıtları, en çok 500 satır
 ```
 
 Veritabanında **olmayan**, kodda sabit tutulanlar: bakım kalemi kataloğu ve
-fiyatları (`Repository.catalog`), servis işletmesi bilgisi (`Repository.service`),
-bakım hatırlatma kuralları (`MaintenanceRules.kt`), kaporta panel listesi
+fiyatları (`Repository.catalog`), bakım hatırlatma kuralları ve varsayılan aralıkları
+(`MaintenanceRules.kt`), kaporta panel listesi
 (`BODY_PANEL_IDS`). Bunlar bugün *uygulama konfigürasyonu* olduğu için bilinçli
-tercih; çok işletmeli sürümde ilk üçü tabloya inmek zorunda (bkz. §3).
+tercih; çok işletmeli sürümde ilk ikisi tabloya inmek, `app_settings` de işletme
+başına ayrılmak zorunda (bkz. §3).
 
 ---
 
@@ -80,7 +85,7 @@ bir müşterinin birden fazla aracı veya bir aracın sahip değişikliği bugü
 şemayla ifade edilemiyor. Hedef şemada bu, `vehicle_owners`'ın doğal bir
 sonucu (`user_id` zaten müşteri kimliği) — ayrı bir `customers` tablosu gerekmez.
 
-**Plaka birincil anahtar.** `vehicles.plate` PK ve dört çocuk tablo ona
+**Plaka birincil anahtar.** `vehicles.plate` PK ve üç çocuk tablo ona
 `ON UPDATE RESTRICT` ile bağlı. Yani plaka değişikliği (devir, yeni tescil,
 düzeltme) veritabanı düzeyinde **imkânsız**. Kalıcı kimlik VIN/şasi'dir; plaka
 zamanla değişen bir *nitelik*. Hedef: `vehicles(id PK, vin UNIQUE)` +
@@ -173,6 +178,6 @@ Prototip aşamasında **doğru** olan, üretimde değişmesi gereken kararlar:
 |---|---|---|
 | SQLite | Kurulum yok, dosya tabanlı, gerçek SQL | Eşzamanlı yazma / çok kullanıcı |
 | Katalog kodda | Tek işletme, hızlı iterasyon | İkinci işletme geldiğinde |
-| JWT secret sabit | Yerel geliştirme | Üretimden önce (ortam değişkeni) |
+| JWT secret sabit (yalnızca `AUTOMOB_DEV`) | Yerel geliştirme | ✅ Üretimde `JWT_SECRET` zorunlu |
 | Fotoğraf yerel diskte | Tek sunucu | Yatay ölçek / yedekleme (S3) |
 | Kaporta = güncel durum | Ekran ihtiyacını karşılıyor | Delil/itiraz süreci gerekirse |

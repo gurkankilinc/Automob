@@ -36,6 +36,17 @@ export const auth = {
     this.user = { email: res.email, role: res.role, name: res.name };
   },
 
+  async rename(name: string): Promise<void> {
+    this.user = await api.updateMe(name);
+  },
+
+  /** Diğer cihazlardaki oturumlar kapanır; bu cihaz yeni token ile açık kalır. */
+  async changePassword(current: string, next: string): Promise<void> {
+    const res = await api.changePassword(current, next);
+    localStorage.setItem(STORAGE_KEY, res.token);
+    api.setToken(res.token);
+  },
+
   logout(): void {
     localStorage.removeItem(STORAGE_KEY);
     api.setToken(null);

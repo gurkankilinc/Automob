@@ -18,7 +18,9 @@ export type RegionId = "motor" | "fren" | "amortisor" | "lastik" | "elektrik" | 
 export const ALL_REGION_IDS: RegionId[] = [
   "motor", "fren", "amortisor", "lastik", "elektrik", "egzoz", "klima",
 ];
-export type BodyType = "sedan" | "hatchback" | "suv" | "minibus" | "kamyon" | "otobus" | "tir" | "motor";
+export type BodyType =
+  | "sedan" | "hatchback" | "suv" | "panelvan" | "pickup"
+  | "minibus" | "kamyon" | "otobus" | "tir" | "motor";
 export type PaintZone = "hood" | "doors" | "trunk" | "body";
 export type OpenablePart = "hood" | "trunk" | "doorFL" | "doorFR" | "doorRL" | "doorRR";
 
@@ -134,6 +136,47 @@ export const BODY_CONFIGS: Record<BodyType, BodyCfg> = {
     beltY: 1.08,
     engine: { x0: 1.38, x1: 1.98, y0: 0.62, y1: 1.0, halfZ: 0.4 },
     lift: 0.12,
+  },
+  panelvan: {
+    label: "Panelvan",
+    profile: [
+      [-2.45, 0.5, 0.86], [-2.45, 1.78, 0.86], [-2.28, 1.92, 0.72], [0.78, 1.92, 0.72],
+      [1.36, 1.24, 0.82], [2.12, 1.08, 0.82], [2.32, 0.84, 0.78], [2.32, 0.48, 0.84],
+    ],
+    cross2: [1, 2, 3, 4, 6],
+    cross3: [0, 7],
+    hoodIdx: [4, 5, 6],
+    tailIdx: [2, 1, 0],
+    frontX: 1.52, rearX: -1.62,
+    wheelR: 0.37, wheelY: 0.37, archR: 0.46, sillY: 0.36,
+    bodyHalfW: 0.86, glassZ: 0.72,
+    window: [[-0.25, 1.24], [-0.25, 1.84], [0.72, 1.84], [1.26, 1.26]],
+    pillars: [0.22],
+    doorSeams: [0.18, -0.96],
+    beltY: 1.14,
+    engine: { x0: 1.42, x1: 2.02, y0: 0.58, y1: 0.96, halfZ: 0.4 },
+    lift: 0.1,
+  },
+  pickup: {
+    label: "Pick-up",
+    profile: [
+      [-2.55, 0.58, 0.84], [-2.55, 1.12, 0.84], [-0.82, 1.14, 0.84], [-0.62, 1.66, 0.7],
+      [0.64, 1.68, 0.7], [1.18, 1.2, 0.8], [2.12, 1.1, 0.8], [2.36, 0.92, 0.76],
+      [2.36, 0.54, 0.82],
+    ],
+    cross2: [1, 2, 3, 4, 5, 7],
+    cross3: [0, 8],
+    hoodIdx: [5, 6, 7],
+    tailIdx: [2, 1, 0],
+    frontX: 1.54, rearX: -1.58,
+    wheelR: 0.42, wheelY: 0.42, archR: 0.52, sillY: 0.44,
+    bodyHalfW: 0.84, glassZ: 0.7,
+    window: [[-0.74, 1.18], [-0.58, 1.58], [0.58, 1.6], [1.08, 1.22]],
+    pillars: [0.14],
+    doorSeams: [0.14, -0.78],
+    beltY: 1.14,
+    engine: { x0: 1.44, x1: 2.06, y0: 0.64, y1: 1.04, halfZ: 0.42 },
+    lift: 0.16,
   },
   minibus: {
     label: "Minibüs",

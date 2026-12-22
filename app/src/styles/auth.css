@@ -441,7 +441,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  color: var(--schema);
+  color: var(--accent-text);
   margin-bottom: 24px;
 }
 .lb-mark {

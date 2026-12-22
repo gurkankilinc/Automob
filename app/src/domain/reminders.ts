@@ -1,5 +1,6 @@
 import type { RegionId } from "../scene/carWireframe";
-import { MAINTENANCE_RULES } from "../data/maintenanceRules";
+import { MAINTENANCE_RULES } from "../data/maintenanceRules.ts";
+import { service } from "../data/service.ts";
 
 /** store.ServiceRecord'un yapısal alt kümesi — döngüsel içe aktarımdan kaçınmak için. */
 export interface HistoryRecord {
@@ -32,14 +33,14 @@ const SEVERITY: Record<ReminderStatus, number> = {
 function kmStatus(remainingKm: number | null): ReminderStatus | null {
   if (remainingKm == null) return null;
   if (remainingKm <= 0) return "gecikti";
-  if (remainingKm <= 1000) return "yaklasiyor";
+  if (remainingKm <= service.reminderKm) return "yaklasiyor";
   return "guncel";
 }
 
 function dateStatus(remainingDays: number | null): ReminderStatus | null {
   if (remainingDays == null) return null;
   if (remainingDays <= 0) return "gecikti";
-  if (remainingDays <= 30) return "yaklasiyor";
+  if (remainingDays <= service.reminderDays) return "yaklasiyor";
   return "guncel";
 }
 
@@ -88,11 +89,17 @@ export function computeReminders(
   currentKm: number,
   today: string = localDateIso(new Date()),
 ): Reminder[] {
-  return MAINTENANCE_RULES.map((rule) => {
+  return MAINTENANCE_RULES.map((base) => {
+    const own = service.intervals[base.id];
+    const rule = own ? { ...base, intervalKm: own.km, intervalMonths: own.months } : base;
     const kw = rule.matchKeyword.toLocaleLowerCase("tr-TR");
     let match: { rec: HistoryRecord } | null = null;
     for (const rec of history) {
-      if (rec.items.some((it) => it.title.toLocaleLowerCase("tr-TR").includes(kw))) {
+      const hit = rec.items.some((it) => {
+        const title = it.title.toLocaleLowerCase("tr-TR");
+        return title.includes(kw) && !rule.excludeKeywords?.some((x) => title.includes(x));
+      });
+      if (hit) {
         match = { rec };
         break; // history yeniden eskiye sıralı — ilk eşleşme en yenisi
       }

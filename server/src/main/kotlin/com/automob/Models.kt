@@ -15,6 +15,8 @@ enum class BodyType {
     @SerialName("sedan") SEDAN,
     @SerialName("hatchback") HATCHBACK,
     @SerialName("suv") SUV,
+    @SerialName("panelvan") PANELVAN,
+    @SerialName("pickup") PICKUP,
     @SerialName("minibus") MINIBUS,
     @SerialName("kamyon") KAMYON,
     @SerialName("otobus") OTOBUS,
@@ -27,7 +29,15 @@ data class ServiceInfo(
     val name: String,
     val tagline: String,
     val phone: String,
+    /** Bakıma bu kadar km / gün kala "yaklaşıyor" denir. */
+    val reminderKm: Int = 1_000,
+    val reminderDays: Int = 30,
+    /** Kural kimliği → servisin kendi bakım aralığı; olmayan kural varsayılanını kullanır. */
+    val intervals: Map<String, RuleInterval> = emptyMap(),
 )
+
+@Serializable
+data class RuleInterval(val km: Int? = null, val months: Int? = null)
 
 @Serializable
 data class Vehicle(
@@ -36,6 +46,7 @@ data class Vehicle(
     val year: Int,
     val vin: String,
     val bodyType: BodyType,
+    val color: String? = null,
     val km: Int,
     val owner: String,
     val phone: String,
@@ -72,6 +83,7 @@ data class RecordItem(
     val title: String,
     val price: Int? = null,
     val photos: List<String>? = null,
+    val note: String? = null,
 )
 
 @Serializable
@@ -104,6 +116,8 @@ data class CreateSuggestionRequest(
 data class CreateRecordRequest(
     val km: Int,
     val items: List<RecordItem>,
+    /** Aynı kaydın yeniden gönderimini tanımak için istemcinin ürettiği anahtar. */
+    val requestId: String? = null,
 )
 
 /**
@@ -114,6 +128,7 @@ data class CreateRecordRequest(
 data class UpdateVehicleRequest(
     val km: Int? = null,
     val bodyType: BodyType? = null,
+    val color: String? = null,
 )
 
 /** Bir bakım kalemi için hesaplanmış hatırlatma durumu. */
@@ -195,7 +210,50 @@ data class LoginResponse(val token: String, val email: String, val role: UserRol
 data class MeResponse(val email: String, val role: UserRole, val name: String)
 
 @Serializable
+data class UpdateMeRequest(val name: String)
+
+@Serializable
+data class ChangePasswordRequest(val current: String, val next: String)
+
+// ---------- Sorun kayıtları ----------
+
+@Serializable
+enum class IncidentKind {
+    @SerialName("cokme") COKME,
+    @SerialName("donma") DONMA,
+    @SerialName("kasma") KASMA,
+    @SerialName("hata") HATA,
+}
+
+@Serializable
+data class ClientIncident(
+    val kind: IncidentKind,
+    val message: String,
+    val detail: String? = null,
+    val page: String? = null,
+    val count: Int = 1,
+)
+
+@Serializable
+data class Incident(
+    val id: Int,
+    val source: String,
+    val kind: IncidentKind,
+    val message: String,
+    val detail: String?,
+    val page: String?,
+    val user: String?,
+    val count: Int,
+    val firstAt: String,
+    val lastAt: String,
+)
+
+@Serializable
 data class UploadResponse(val urls: List<String>)
 
 @Serializable
-data class ApiError(val error: String)
+data class ApiError(
+    val error: String,
+    /** Beklenmeyen hatalarda günlükteki kaydı bulmaya yarayan istek numarası. */
+    val requestId: String? = null,
+)

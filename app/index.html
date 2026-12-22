@@ -204,6 +204,13 @@
             <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z" />
           </svg>
         </button>
+        <button class="settings-btn" id="settings-btn" type="button" title="Ayarlar" aria-label="Ayarlar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+            <circle cx="16" cy="7" r="2.6" />
+            <circle cx="8" cy="17" r="2.6" />
+          </svg>
+        </button>
         <span class="api-badge" id="api-badge" title="Backend bağlantısı">
           <span class="api-dot"></span><span class="api-text">bağlanıyor…</span>
         </span>
@@ -242,11 +249,15 @@
               <button data-body="sedan">Sedan</button>
               <button data-body="hatchback">Hatchback</button>
               <button data-body="suv">SUV</button>
-              <button data-body="minibus">Minibüs</button>
-              <button data-body="kamyon">Kamyon</button>
-              <button data-body="otobus">Otobüs</button>
-              <button data-body="tir">Tır</button>
-              <button data-body="motor">Motor</button>
+              <button data-body="panelvan">Panelvan</button>
+              <button data-body="pickup">Pick-up</button>
+            </div>
+            <div class="color-picker-block">
+              <div class="color-picker-label">
+                <span>Araç rengi</span>
+                <span class="color-picker-name" id="color-name"></span>
+              </div>
+              <div class="color-row" id="color-row" role="group" aria-label="Araç rengi"></div>
             </div>
           </section>
 
@@ -262,7 +273,8 @@
         <section class="scene-slot" id="slot-servis"></section>
 
         <aside class="pcol" id="svc-right">
-          <section class="card cart-card">
+          <section class="card catalog-drawer hidden" id="catalog-drawer" aria-label="Bölge işlem seçici"></section>
+          <section class="card cart-card" id="cart-card">
             <div class="card-head">
               <span class="card-title">İşlem Sepeti</span>
               <span class="badge" id="cart-count"></span>
@@ -291,7 +303,7 @@
             <span class="card-count" id="customer-count"></span>
           </div>
           <input class="customer-search-input" id="customer-search-input" type="search"
-            placeholder="Müşteri ID, ad veya plaka (örn. MST-003)" autocomplete="off" />
+            aria-label="Müşteri ID, ad veya plaka ile ara" placeholder="Müşteri ID, ad veya plaka (örn. MST-003)" autocomplete="off" />
           <div class="customer-list" id="customer-list"></div>
         </section>
       </div>
@@ -315,6 +327,9 @@
           </section>
         </aside>
       </div>
+
+      <!-- ============ AYARLAR (içeriğini settingsView.ts üretir) ============ -->
+      <div class="view settings hidden" id="view-ayarlar"></div>
 
       <!-- ============ KAPORTA DURUMU ============ -->
       <div class="view panels hidden" id="view-kaporta">
@@ -351,43 +366,32 @@
         <button class="cam" data-view="motorBay">Motor Bölmesi</button>
       </nav>
       <div class="parts-toolbar top-left" id="parts-box">
-        <span class="paint-label">KAPILAR</span>
-        <div class="parts-btns" id="parts-btns" role="group" aria-label="Açılır parçalar"></div>
-        <button class="parts-all" id="parts-all" type="button">Tümünü aç</button>
-      </div>
-      <div class="parts-toolbar top-right" id="inspect-box">
-        <span class="paint-label">PARÇALAR</span>
-        <div class="parts-btns" id="inspect-btns" role="group" aria-label="Yükseltilebilir 3B parçalar">
-          <button class="inspect-btn" type="button" data-region="motor">⚙️ Motor</button>
-          <button class="inspect-btn" type="button" data-region="fren">🛑 Frenler</button>
-          <button class="inspect-btn" type="button" data-region="amortisor">🌀 Amortisör</button>
-          <button class="inspect-btn" type="button" data-region="lastik">🛞 Lastikler</button>
-          <button class="inspect-btn" type="button" data-region="elektrik">⚡ Akü</button>
-          <button class="inspect-btn" type="button" data-region="egzoz">💨 Egzoz</button>
-          <button class="inspect-btn" type="button" data-region="klima">❄️ Klima</button>
-          <button class="inspect-btn clear" id="inspect-clear" type="button" title="Yerine İndir">⬇️ İndir</button>
+        <button class="parts-trigger" id="parts-trigger" type="button" aria-expanded="false">
+          Kapaklar <span class="parts-badge" id="parts-badge" hidden>0</span>
+        </button>
+        <div class="parts-popover" id="parts-popover" hidden>
+          <div class="parts-btns" id="parts-btns" role="group" aria-label="Açılır parçalar"></div>
+          <button class="parts-all" id="parts-all" type="button">Tümünü aç</button>
         </div>
       </div>
-      <button class="colabel" id="lab-motor" data-region="motor">
-        <span class="t">MOTOR BÖLGESİ</span>
-        <span class="s"></span>
-      </button>
-      <button class="colabel" id="lab-amortisor" data-region="amortisor">
-        <span class="t">AMORTİSÖR</span>
-        <span class="s"></span>
-      </button>
-      <button class="colabel" id="lab-fren" data-region="fren">
-        <span class="t">ÖN FREN</span>
-        <span class="s"></span>
-      </button>
+      <div class="parts-toolbar top-right" id="backdrop-box">
+        <button class="parts-trigger" id="backdrop-trigger" type="button" aria-expanded="false" aria-controls="backdrop-popover">
+          Ortam
+        </button>
+        <div class="parts-popover backdrop-popover" id="backdrop-popover" role="group" aria-label="Sahne ortamı" hidden></div>
+      </div>
+      <div class="focus-banner" id="focus-banner" hidden>
+        <span id="focus-banner-text"></span>
+        <button type="button" id="focus-reset-btn" aria-label="Odaktan çık">Genel görünüm ×</button>
+      </div>
     </div>
 
     <footer class="bar bottom">
       <div class="hints">
         <span><b>Sürükle</b> döndür</span>
         <span><b>Tekerlek</b> yakınlaştır</span>
-        <span><b>Sol tık</b> kaput/kapı/bagaj aç-kapat</span>
-        <span><b>Etiket</b> bakım bölgesi</span>
+        <span><b>Pin / Parça</b> odaklan ve işlem seç</span>
+        <span><b>Esc</b> genel görünüm</span>
       </div>
       <span id="op-summary"></span>
     </footer>
