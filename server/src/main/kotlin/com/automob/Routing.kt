@@ -17,6 +17,9 @@ import java.util.UUID
 data class HealthResponse(val status: String, val service: String)
 
 private const val MAX_UPLOAD_BYTES = 8L * 1024 * 1024 // 8 MB — basit bir sınır, prod-hardened değil
+private const val MAX_UPLOAD_FILES = 20
+private const val MAX_RECORD_ITEMS = 100
+private const val MAX_ITEM_PHOTOS = 20
 private val ALLOWED_IMAGE_MIME = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
 private fun detectRasterImageExt(header: ByteArray, len: Int): String? {
@@ -59,11 +62,12 @@ fun Application.configureRouting(uploadsDir: File = File("uploads")) {
 
     routing {
         get("/api/health") {
+            Repository.ping() // veritabanı açılamıyorsa "sağlıklı" denmesin
             call.respond(HealthResponse("ok", "automob"))
         }
 
         get("/api/service") {
-            call.respond(Repository.service)
+            call.respond(Repository.service())
         }
 
         get("/api/catalog") {
@@ -197,6 +201,9 @@ fun Application.configureRouting(uploadsDir: File = File("uploads")) {
                     if (req.items.isEmpty()) {
                         return@post call.respond(HttpStatusCode.BadRequest, ApiError("En az bir işlem kalemi gerekli."))
                     }
+                    if (req.items.size > MAX_RECORD_ITEMS || req.items.any { (it.photos?.size ?: 0) > MAX_ITEM_PHOTOS }) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("Kayıtta çok fazla kalem veya fotoğraf var."))
+                    }
                     for (item in req.items) {
                         val trimmedTitle = item.title.trim()
                         if (trimmedTitle.isEmpty() || trimmedTitle.length > 160) {
@@ -208,6 +215,9 @@ fun Application.configureRouting(uploadsDir: File = File("uploads")) {
                         if (item.region != null && item.region !in Repository.catalog.regions.keys) {
                             return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz bölge: ${item.region}"))
                         }
+                    }
+                    if (req.requestId != null && !Regex("^[A-Za-z0-9-]{8,64}$").matches(req.requestId)) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ApiError("Geçersiz kayıt anahtarı."))
                     }
                     val record = Repository.createRecord(plate, req)
                         ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("Araç bulunamadı: $plate"))
@@ -253,63 +263,76 @@ fun Application.configureRouting(uploadsDir: File = File("uploads")) {
                 val createdFiles = mutableListOf<File>()
                 var tooLarge = false
                 var invalidFile = false
+                var tooMany = false
                 val multipart = call.receiveMultipart()
-                multipart.forEachPart { part ->
-                    if (part is PartData.FileItem && !tooLarge && !invalidFile) {
-                        val mime = part.contentType?.withoutParameters()?.toString()?.lowercase()
-                        if (mime !in ALLOWED_IMAGE_MIME) {
-                            invalidFile = true
-                        } else {
-                            var targetFile: File? = null
-                            var written: Long
-                            part.streamProvider().use { input ->
-                                val headBuf = ByteArray(12)
-                                var headLen = 0
-                                while (headLen < headBuf.size) {
-                                    val r = input.read(headBuf, headLen, headBuf.size - headLen)
-                                    if (r < 0) break
-                                    headLen += r
-                                }
-                                val ext = detectRasterImageExt(headBuf, headLen)
-                                if (ext == null) {
-                                    invalidFile = true
-                                } else {
-                                    val name = "${UUID.randomUUID()}.$ext"
-                                    val file = File(uploadsDir, name)
-                                    targetFile = file
-                                    createdFiles.add(file)
-                                    file.outputStream().use { output ->
-                                        output.write(headBuf, 0, headLen)
-                                        written = headLen.toLong()
-                                        val buf = ByteArray(8192)
-                                        while (true) {
-                                            val n = input.read(buf)
-                                            if (n < 0) break
-                                            written += n
-                                            if (written > MAX_UPLOAD_BYTES) {
-                                                tooLarge = true
-                                                break
-                                            }
-                                            output.write(buf, 0, n)
-                                        }
-                                    }
-                                    if (!tooLarge) urls.add("/uploads/$name")
-                                }
+                try {
+                    multipart.forEachPart { part ->
+                        if (part is PartData.FileItem && !tooLarge && !invalidFile && !tooMany) {
+                            if (createdFiles.size >= MAX_UPLOAD_FILES) {
+                                tooMany = true
+                                part.dispose()
+                                return@forEachPart
                             }
-                            if (tooLarge || invalidFile) {
-                                targetFile?.delete()
+                            val mime = part.contentType?.withoutParameters()?.toString()?.lowercase()
+                            if (mime !in ALLOWED_IMAGE_MIME) {
+                                invalidFile = true
+                            } else {
+                                var targetFile: File? = null
+                                var written: Long
+                                part.streamProvider().use { input ->
+                                    val headBuf = ByteArray(12)
+                                    var headLen = 0
+                                    while (headLen < headBuf.size) {
+                                        val r = input.read(headBuf, headLen, headBuf.size - headLen)
+                                        if (r < 0) break
+                                        headLen += r
+                                    }
+                                    val ext = detectRasterImageExt(headBuf, headLen)
+                                    if (ext == null) {
+                                        invalidFile = true
+                                    } else {
+                                        val name = "${UUID.randomUUID()}.$ext"
+                                        val file = File(uploadsDir, name)
+                                        targetFile = file
+                                        createdFiles.add(file)
+                                        file.outputStream().use { output ->
+                                            output.write(headBuf, 0, headLen)
+                                            written = headLen.toLong()
+                                            val buf = ByteArray(8192)
+                                            while (true) {
+                                                val n = input.read(buf)
+                                                if (n < 0) break
+                                                written += n
+                                                if (written > MAX_UPLOAD_BYTES) {
+                                                    tooLarge = true
+                                                    break
+                                                }
+                                                output.write(buf, 0, n)
+                                            }
+                                        }
+                                        if (!tooLarge) urls.add("/uploads/$name")
+                                    }
+                                }
+                                if (tooLarge || invalidFile) {
+                                    targetFile?.delete()
+                                }
                             }
                         }
+                        part.dispose()
                     }
-                    part.dispose()
+                } catch (e: Throwable) {
+                    // Bağlantı koptu / disk doldu: yarım kalan dosyalar yayında kalmasın
+                    createdFiles.forEach { it.delete() }
+                    throw e
                 }
 
-                if (tooLarge || invalidFile) {
+                if (tooLarge || invalidFile || tooMany) {
                     createdFiles.forEach { it.delete() }
                 }
 
                 when {
                     tooLarge -> call.respond(HttpStatusCode.PayloadTooLarge, ApiError("Dosya çok büyük (azami 8 MB)."))
+                    tooMany -> call.respond(HttpStatusCode.BadRequest, ApiError("Tek seferde en fazla $MAX_UPLOAD_FILES fotoğraf yüklenebilir."))
                     invalidFile -> call.respond(
                         HttpStatusCode.BadRequest,
                         ApiError("Geçersiz görsel formatı. Yalnızca JPEG, PNG veya WebP yüklenebilir."),
@@ -326,7 +349,10 @@ fun Application.configureRouting(uploadsDir: File = File("uploads")) {
  * Müşteri listesi/arama diğer müşterilerin ad+telefon bilgisini taşıdığından yalnızca
  * isletme rolüne açık — musteri kendi aracı dışında hiçbir kayda erişememeli.
  */
-private suspend fun ApplicationCall.requireIsletme(): Boolean {
+internal fun ApplicationCall.userEmail(): String =
+    principal<JWTPrincipal>()!!.payload.getClaim("email").asString()
+
+internal suspend fun ApplicationCall.requireIsletme(): Boolean {
     val principal = principal<JWTPrincipal>()!!
     if (AuthConfig.parseUserRole(principal.payload.getClaim("role").asString()) == UserRole.ISLETME) return true
     respond(HttpStatusCode.Forbidden, ApiError("Bu işlem için işletme yetkisi gerekir."))

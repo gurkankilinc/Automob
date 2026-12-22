@@ -8,26 +8,79 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.replace
 import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
+import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** Giriş doğrulaması için dahili kullanıcı kaydı — API'ye asla doğrudan serileştirilmez. */
-data class UserRecord(val email: String, val passwordHash: String, val role: UserRole, val displayName: String)
+data class UserRecord(
+    val email: String,
+    val passwordHash: String,
+    val role: UserRole,
+    val displayName: String,
+    val tokenVersion: Int,
+)
 
 /**
  * Veri erişim katmanı — SQLite (Exposed) üzerinden kalıcı depolama.
- * Katalog ve servis işletmesi bilgisi statik/konfig niteliğinde olduğu için
- * veritabanına değil, burada sabit değer olarak tutulur.
+ * Katalog statik/konfig niteliğinde olduğu için burada sabit değer olarak tutulur.
  */
 object Repository {
 
-    val service = ServiceInfo("USTA MOTORS", "Oto Servis & Bakım", "0212 000 00 00")
+    private val log = LoggerFactory.getLogger(Repository::class.java)
+
+    /** Kayıt tarihi ve "gecikti" hesabı, sunucu hangi saat diliminde koşarsa koşsun Türkiye gününe göredir. */
+    private val ZONE: ZoneId = ZoneId.of("Europe/Istanbul")
+
+    private const val SERVICE_KEY = "service"
+    private val DEFAULT_SERVICE = ServiceInfo("USTA MOTORS", "Oto Servis & Bakım", "0212 000 00 00")
+    private val settingsJson = Json { ignoreUnknownKeys = true }
+
+    /** Servis bilgisi ve bakım ayarları; hiç kaydedilmediyse varsayılan. */
+    fun service(): ServiceInfo {
+        val raw = transaction {
+            AppSettings.select { AppSettings.key eq SERVICE_KEY }.firstOrNull()?.get(AppSettings.value)
+        } ?: return DEFAULT_SERVICE
+        return runCatching { settingsJson.decodeFromString<ServiceInfo>(raw) }.getOrElse {
+            log.warn("Servis ayarı okunamadı, varsayılan kullanılıyor: {}", it.message)
+            DEFAULT_SERVICE
+        }
+    }
+
+    fun saveService(s: ServiceInfo): ServiceInfo = transaction(DatabaseFactory.writer) {
+        AppSettings.replace {
+            it[key] = SERVICE_KEY
+            it[value] = settingsJson.encodeToString(s)
+        }
+        s
+    }
+
+    /** Veritabanı okunamıyorsa hata fırlatır. */
+    fun ping() {
+        transaction { Users.selectAll().limit(1).count() }
+    }
+
+    fun updateDisplayName(email: String, name: String) {
+        transaction(DatabaseFactory.writer) { Users.update({ Users.email eq email }) { it[displayName] = name } }
+    }
+
+    /** Şifreyi yazar ve eski oturumları geçersiz kılar; yeni oturum sürümünü döner. */
+    fun updatePassword(user: UserRecord, hash: String): Int = transaction(DatabaseFactory.writer) {
+        val next = user.tokenVersion + 1
+        Users.update({ Users.email eq user.email }) {
+            it[passwordHash] = hash
+            it[tokenVersion] = next
+        }
+        next
+    }
 
     val catalog = Catalog(
         regions = mapOf(
@@ -101,13 +154,14 @@ object Repository {
 
     private fun norm(plate: String) = plate.uppercase(Locale.ROOT).replace(" ", "")
 
+    private val UPLOAD_URL = Regex("^(?:https?://[^/]+)?(/uploads/[A-Za-z0-9_-]+\\.(?:jpg|png|webp))$", RegexOption.IGNORE_CASE)
+
+    /**
+     * Yalnızca bu sunucuya yüklenmiş dosyaları kabul eder ve kökensiz yol (`/uploads/ad.png`) saklar:
+     * API adresi değişince eski fotoğraflar kırılmaz, dış adres de müşteriye taşınamaz.
+     */
     fun sanitizePhotoUrls(photos: List<String>?): List<String>? =
-        photos?.map { it.trim() }
-            ?.filter {
-                it.startsWith("/uploads/") ||
-                    it.startsWith("http://", ignoreCase = true) ||
-                    it.startsWith("https://", ignoreCase = true)
-            }
+        photos?.mapNotNull { UPLOAD_URL.find(it.trim())?.groupValues?.get(1) }
             ?.takeIf { it.isNotEmpty() }
 
     /**
@@ -162,6 +216,8 @@ object Repository {
      */
     fun customers(query: String?): List<CustomerSummary> = transaction {
         val q = query?.trim()?.lowercase(TR_LOCALE)
+        // Plaka ve müşteri kodu Türkçe değil: tr-TR'de "GHI" → "ghı" olur ve "ghi" ile eşleşmez
+        val codeQ = query?.trim()?.lowercase(Locale.ROOT)?.replace(" ", "").orEmpty()
         Vehicles.selectAll()
             .orderBy(Vehicles.customerId, SortOrder.ASC)
             .map {
@@ -172,9 +228,9 @@ object Repository {
             }
             .filter {
                 q.isNullOrEmpty() ||
-                    it.customerId.lowercase(TR_LOCALE).contains(q) ||
+                    it.customerId.lowercase(Locale.ROOT).contains(codeQ) ||
                     it.owner.lowercase(TR_LOCALE).contains(q) ||
-                    it.plate.lowercase(TR_LOCALE).replace(" ", "").contains(q.replace(" ", ""))
+                    it.plate.lowercase(Locale.ROOT).replace(" ", "").contains(codeQ)
             }
     }
 
@@ -192,8 +248,17 @@ object Repository {
                     passwordHash = it[Users.passwordHash],
                     role = role,
                     displayName = it[Users.displayName],
+                    tokenVersion = it[Users.tokenVersion],
                 )
             }.firstOrNull()
+    }
+
+    /** Tek bozuk satır bütün servis geçmişini açılmaz yapmasın: o kalem fotoğrafsız gösterilir. */
+    private fun parsePhotos(raw: String?, itemId: Int): List<String>? = raw?.let {
+        runCatching { Json.decodeFromString<List<String>>(it) }.getOrElse { e ->
+            log.warn("Kalem {}: fotoğraf listesi bozuk, atlandı: {}", itemId, e.message?.lineSequence()?.first())
+            null
+        }
     }
 
     fun records(plate: String): List<ServiceRecord> = transaction {
@@ -212,7 +277,9 @@ object Repository {
                         region = it[RecordItems.region],
                         title = it[RecordItems.title],
                         price = it[RecordItems.price],
-                        photos = it[RecordItems.photosJson]?.let { j -> Json.decodeFromString(j) },
+                        // Eski satırlarda mutlak adres olabilir — okurken de yola indirgenir
+                        photos = sanitizePhotoUrls(parsePhotos(it[RecordItems.photosJson], it[RecordItems.id])),
+                        note = it[RecordItems.note],
                     )
                 },
             )
@@ -238,11 +305,22 @@ object Repository {
             }
     }
 
-    fun createSuggestion(plate: String, req: CreateSuggestionRequest): Suggestion? = transaction {
+    fun createSuggestion(plate: String, req: CreateSuggestionRequest): Suggestion? = transaction(DatabaseFactory.writer) {
         val key = norm(plate)
         if (Vehicles.select { Vehicles.plate eq key }.empty()) return@transaction null
         val title = req.title.trim()
         val note = req.note?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
+        // Yeniden gönderilen aynı öneri ikinci satır açmaz, bekleyeni günceller
+        val pending = Suggestions
+            .select { (Suggestions.vehiclePlate eq key) and (Suggestions.region eq req.region) and (Suggestions.title eq title) }
+            .firstOrNull()?.get(Suggestions.id)
+        if (pending != null) {
+            Suggestions.update({ Suggestions.id eq pending }) {
+                it[price] = req.price
+                it[Suggestions.note] = note
+            }
+            return@transaction Suggestion(pending, req.region, title, req.price, note)
+        }
         val id = Suggestions.insert {
             it[vehiclePlate] = key
             it[region] = req.region
@@ -253,7 +331,7 @@ object Repository {
         Suggestion(id = id, region = req.region, title = title, price = req.price, note = note)
     }
 
-    fun deleteSuggestion(plate: String, id: Int): Boolean = transaction {
+    fun deleteSuggestion(plate: String, id: Int): Boolean = transaction(DatabaseFactory.writer) {
         val key = norm(plate)
         Suggestions.deleteWhere { (Suggestions.id eq id) and (Suggestions.vehiclePlate eq key) } > 0
     }
@@ -291,7 +369,7 @@ object Repository {
     /** Tek panelin durumunu yazar (upsert). Araç yoksa null döner. */
     fun setPanel(
         plate: String, panelId: String, state: PanelState, note: String?, by: String?,
-    ): PanelStatus? = transaction {
+    ): PanelStatus? = transaction(DatabaseFactory.writer) {
         val key = norm(plate)
         if (Vehicles.select { Vehicles.plate eq key }.empty()) return@transaction null
 
@@ -325,7 +403,7 @@ object Repository {
      * Araç alanlarını kısmi günceller (km / kasa tipi). Araç yoksa null döner.
      * Km geriye alınamaz: sayaç ileri gider, hatalı düşük giriş bakım hesabını bozar.
      */
-    fun updateVehicle(plate: String, req: UpdateVehicleRequest): Vehicle? = transaction {
+    fun updateVehicle(plate: String, req: UpdateVehicleRequest): Vehicle? = transaction(DatabaseFactory.writer) {
         val key = norm(plate)
         val current = Vehicles.select { Vehicles.plate eq key }.firstOrNull() ?: return@transaction null
 
@@ -347,30 +425,47 @@ object Repository {
         }
     }
 
-    /** Yeni servis kaydı: geçmişe eklenir, aracın km'si yalnızca ileri güncellenir. */
-    fun createRecord(plate: String, req: CreateRecordRequest): ServiceRecord? = transaction {
+    /**
+     * Yeni servis kaydı: geçmişe eklenir, aracın km'si yalnızca ileri güncellenir.
+     * `requestId` daha önce işlendiyse yeni kayıt açılmaz, var olan döner.
+     */
+    fun createRecord(plate: String, req: CreateRecordRequest): ServiceRecord? = transaction(DatabaseFactory.writer) {
         val key = norm(plate)
         val current = Vehicles.select { Vehicles.plate eq key }.firstOrNull() ?: return@transaction null
 
+        if (req.requestId != null) {
+            val existing = ServiceRecords.select { ServiceRecords.requestId eq req.requestId }.firstOrNull()
+            if (existing != null) return@transaction records(key).firstOrNull { it.id == existing[ServiceRecords.id] }
+        }
+
         val effectiveKm = req.km.coerceAtLeast(current[Vehicles.km])
-        val today = LocalDate.now()
+        val today = LocalDate.now(ZONE)
         val recId = ServiceRecords.insert {
             it[vehiclePlate] = key
             it[dateIso] = today.toString()
             it[km] = effectiveKm
+            it[requestId] = req.requestId
         } get ServiceRecords.id
 
         val sanitizedItems = req.items.map { item ->
             val cleanPhotos = sanitizePhotoUrls(item.photos)
             val cleanTitle = item.title.trim()
+            val cleanNote = item.note?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
             RecordItems.insert {
                 it[recordId] = recId
                 it[region] = item.region
                 it[title] = cleanTitle
                 it[price] = item.price
                 it[photosJson] = cleanPhotos?.let { photos -> Json.encodeToString(photos) }
+                it[note] = cleanNote
             }
-            item.copy(title = cleanTitle, photos = cleanPhotos)
+            // Yapılan iş, aynı bölge ve başlıktaki bekleyen öneriyi karşılar
+            if (item.region != null) {
+                Suggestions.deleteWhere {
+                    (vehiclePlate eq key) and (region eq item.region) and (title eq cleanTitle)
+                }
+            }
+            item.copy(title = cleanTitle, photos = cleanPhotos, note = cleanNote)
         }
         if (effectiveKm != current[Vehicles.km]) {
             Vehicles.update({ Vehicles.plate eq key }) { it[km] = effectiveKm }
@@ -386,15 +481,21 @@ object Repository {
     fun reminders(plate: String): List<Reminder> {
         val vehicle = vehicle(plate) ?: return emptyList()
         val recs = records(plate) // yeniden eskiye sıralı
-        val today = LocalDate.now()
+        val today = LocalDate.now(ZONE)
+        val settings = service()
 
-        return MAINTENANCE_RULES.map { rule ->
+        return MAINTENANCE_RULES.map { base ->
+            val rule = settings.intervals[base.id]?.let { base.copy(intervalKm = it.km, intervalMonths = it.months) } ?: base
             val kw = rule.matchKeyword.lowercase(TR_LOCALE)
-            val match = recs
-                .filter { rec -> rec.items.any { it.title.lowercase(TR_LOCALE).contains(kw) } }
+            val rec = recs
+                .filter { rec ->
+                    rec.items.any { item ->
+                        val title = item.title.lowercase(TR_LOCALE)
+                        title.contains(kw) && rule.excludeKeywords.none { title.contains(it) }
+                    }
+                }
                 .maxWithOrNull(compareBy<ServiceRecord> { it.dateIso }.thenBy { it.km }.thenBy { it.id })
-                ?.let { rec -> rec to rec.items.first { it.title.lowercase(TR_LOCALE).contains(kw) } }
-            if (match == null) {
+            if (rec == null) {
                 return@map Reminder(
                     id = rule.id, title = rule.title, region = rule.region,
                     status = ReminderStatus.BILINMIYOR,
@@ -402,15 +503,16 @@ object Repository {
                 )
             }
 
-            val (rec, _) = match
             val dueKm = rule.intervalKm?.let { rec.km + it }
-            val dueDate = rule.intervalMonths?.let { LocalDate.parse(rec.dateIso).plusMonths(it.toLong()) }
+            // Tarihi bozuk kayıtta yalnızca tarih hesabı düşer, km hesabı sürer
+            val lastDate = runCatching { LocalDate.parse(rec.dateIso) }.getOrNull()
+            val dueDate = rule.intervalMonths?.let { lastDate?.plusMonths(it.toLong()) }
             val remainingKm = dueKm?.let { it - vehicle.km }
             val remainingDays = dueDate?.let { ChronoUnit.DAYS.between(today, it) }
 
             Reminder(
                 id = rule.id, title = rule.title, region = rule.region,
-                status = combineStatus(remainingKm, remainingDays),
+                status = combineStatus(remainingKm, remainingDays, settings),
                 intervalKm = rule.intervalKm, intervalMonths = rule.intervalMonths,
                 lastKm = rec.km, lastDate = rec.dateIso,
                 dueKm = dueKm, dueDate = dueDate?.toString(),
@@ -419,12 +521,12 @@ object Repository {
         }
     }
 
-    private fun combineStatus(remainingKm: Int?, remainingDays: Long?): ReminderStatus {
+    private fun combineStatus(remainingKm: Int?, remainingDays: Long?, s: ServiceInfo): ReminderStatus {
         fun kmStatus() = remainingKm?.let {
-            when { it <= 0 -> ReminderStatus.GECIKTI; it <= 1000 -> ReminderStatus.YAKLASIYOR; else -> ReminderStatus.GUNCEL }
+            when { it <= 0 -> ReminderStatus.GECIKTI; it <= s.reminderKm -> ReminderStatus.YAKLASIYOR; else -> ReminderStatus.GUNCEL }
         }
         fun dateStatus() = remainingDays?.let {
-            when { it <= 0 -> ReminderStatus.GECIKTI; it <= 30 -> ReminderStatus.YAKLASIYOR; else -> ReminderStatus.GUNCEL }
+            when { it <= 0 -> ReminderStatus.GECIKTI; it <= s.reminderDays -> ReminderStatus.YAKLASIYOR; else -> ReminderStatus.GUNCEL }
         }
         val severity = mapOf(
             ReminderStatus.GECIKTI to 3, ReminderStatus.YAKLASIYOR to 2,
