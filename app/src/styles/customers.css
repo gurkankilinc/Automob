@@ -43,7 +43,7 @@
   text-align: left;
   width: 100%;
   background: var(--card-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--r-sm);
   padding: 10px 13px;
   cursor: pointer;
@@ -103,7 +103,7 @@
 
 .customer-row .cr-sub .plate {
   font-size: 12px;
-  padding: 2px 7px;
+  padding: 2px 7px 2px 20px; /* solda mavi TR şeridi: ilk rakam altında kalmasın */
 }
 
 .customer-empty {

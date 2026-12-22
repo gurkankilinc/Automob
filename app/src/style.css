@@ -38,14 +38,15 @@
   --bg-glow:
     radial-gradient(1100px 640px at 82% -12%, rgba(38, 52, 78, 0.55) 0%, transparent 62%),
     radial-gradient(900px 520px at 8% 108%, rgba(80, 58, 12, 0.34) 0%, transparent 60%);
-  --bg-texture:
-    linear-gradient(rgba(126, 148, 184, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(126, 148, 184, 0.055) 1px, transparent 1px);
   --panel: #111721;
   --card: #131a25;
   --card-2: #1a2230;
   --line: #262f3e;
   --line-soft: #1d2531;
+  /* Bölme ayrımı: yüzeyi çizmeden sezdiren kılcal çizgi ve kenar */
+  --hair: rgba(176, 194, 226, 0.13);
+  --edge: rgba(176, 194, 226, 0.09);
+  --surface-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
   --text: #e9e6dd;
   --muted: #8d96a8;
   --muted-2: #5e6878;
@@ -54,6 +55,8 @@
   --changed: #d29418;
   --fault: #e8a13d;
   --ok: #7bb47f;
+  /* Metin olarak kullanılan vurgu: açık temada sarı okunmaz, koyu amber olur */
+  --accent-text: var(--schema);
 }
 
 :root[data-theme="light"] {
@@ -61,25 +64,37 @@
   --bg-glow:
     radial-gradient(1000px 560px at 84% -14%, rgba(245, 201, 62, 0.22) 0%, transparent 62%),
     radial-gradient(800px 480px at 4% 106%, rgba(185, 121, 10, 0.12) 0%, transparent 60%);
-  --bg-texture:
-    linear-gradient(rgba(100, 116, 139, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(100, 116, 139, 0.08) 1px, transparent 1px);
   --panel: #ffffff;
   --card: #ffffff;
   --card-2: #f1f5f9;
   --line: #cbd5e1;
   --line-soft: #e2e8f0;
+  --hair: rgba(15, 23, 42, 0.13);
+  --edge: rgba(15, 23, 42, 0.09);
+  --surface-shadow: 0 14px 36px rgba(15, 23, 42, 0.07);
   --text: #0f172a;
   --muted: #475569;
   --muted-2: #64748b;
   --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
   --header-bg: rgba(255, 255, 255, 0.92);
+  --changed: #8a5a06;
+  --fault: #9a5208;
+  --ok: #2f6b3a;
+  --accent-text: #7d5a00;
 
   /* Sahne kromu: 3B sahne her zaman koyu olduğu için üstündeki elemanlar koyu kalır */
   --stage-chrome-bg: rgba(24, 30, 39, 0.85);
   --stage-chrome-line: #2a3140;
   --stage-chrome-text: #ece8dc;
   --stage-chrome-muted: #8b92a2;
+}
+
+/* Koyu sahnenin üstündeki pin ve düğmeler, açık temada da koyu tema tonlarını kullanır */
+:root[data-theme="light"] #viewport {
+  --changed: #d29418;
+  --fault: #e8a13d;
+  --ok: #7bb47f;
+  --accent-text: var(--schema);
 }
 
 * {
@@ -102,36 +117,24 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-/* Kokpit dokusu: kartların arasındaki boşluklarda görünen ince ölçüm ızgarası.
-   Ekranın ortasına doğru silinir, kenarlarda kalır. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: var(--bg-texture);
-  background-size: 44px 44px;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 45%, transparent 12%, #000 88%);
-  mask-image: radial-gradient(ellipse at 50% 45%, transparent 12%, #000 88%);
-}
-
 button {
   font-family: inherit;
 }
 
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
 }
 
+/* Görünen kısım 4 px: kaydırma çubuğu bölme çizgisi gibi durmasın */
 ::-webkit-scrollbar-thumb {
-  background: var(--line);
+  background: var(--hair) padding-box;
+  border: 2px solid transparent;
   border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-2);
+  background-color: var(--muted-2);
 }
 
 ::-webkit-scrollbar-track {
@@ -140,6 +143,42 @@ button {
 
 .hidden {
   display: none !important;
+}
+
+/* Tıklanabilir satırların klavye odağı (bkz. ui/a11y.ts) */
+.row-action {
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.row-action:focus-visible {
+  outline: 2px solid var(--schema);
+  outline-offset: 3px;
+}
+
+/* Panel kurulamadığında */
+.fatal {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  background: var(--bg);
+}
+
+.fatal h2,
+.fatal p {
+  margin: 0;
+}
+
+.fatal p {
+  max-width: 46ch;
+  color: var(--muted);
+  line-height: 1.55;
 }
 
 .app {
@@ -202,50 +241,50 @@ button {
   grid-template-columns: minmax(0, 1fr) 350px;
 }
 
+/* Yan sütun tek yüzeydir; içindeki kartlar ayrı kutu değil, kılcal çizgiyle ayrılan bölümlerdir */
 .pcol {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 2px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: var(--r);
+  box-shadow: var(--surface-shadow);
+}
+
+.pcol > .card {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.pcol > .card:not(.catalog-drawer) {
+  padding: 18px 16px;
+}
+
+/* Bölüm ayrımı: iki ucu eriyen çizgi. Gizli kartın ardından çizilmez. */
+.pcol > .card:not(.hidden) ~ .card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--hair) 14%, var(--hair) 86%, transparent);
+  pointer-events: none;
 }
 
 /* ---------- Kart ---------- */
 .card {
   position: relative;
   background: var(--card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--r);
-  padding: 15px;
-  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  padding: 18px 16px;
+  box-shadow: var(--surface-shadow);
   flex-shrink: 0;
-}
-
-/* HUD köşe işaretleri — üst sol / alt sağ */
-.card::before,
-.card::after {
-  content: "";
-  position: absolute;
-  width: 11px;
-  height: 11px;
-  border: 1px solid var(--accent-line);
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-.card::before {
-  top: -1px;
-  left: -1px;
-  border-width: 1px 0 0 1px;
-  border-radius: var(--r) 0 0 0;
-}
-
-.card::after {
-  bottom: -1px;
-  right: -1px;
-  border-width: 0 1px 1px 0;
-  border-radius: 0 0 var(--r) 0;
 }
 
 .card.grow {
@@ -288,20 +327,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-/* Başlık altındaki çizginin sol ucu amber — okuma yönünü başlatır */
-.card-head::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: -1px;
-  height: 1px;
-  width: 42px;
-  background: linear-gradient(90deg, var(--schema), transparent);
+  margin-bottom: 14px;
 }
 
 .card-title {
@@ -358,7 +384,7 @@ button {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: var(--schema);
+  color: var(--accent-text);
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 16px;

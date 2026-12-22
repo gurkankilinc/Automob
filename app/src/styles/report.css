@@ -299,6 +299,12 @@
   letter-spacing: 0.04em;
 }
 
+.rp-contact {
+  margin-top: 2px;
+  color: var(--rmuted);
+  font-size: 13px;
+}
+
 .rp-meta {
   color: var(--rmuted);
   font-family: var(--font-data);
@@ -364,6 +370,12 @@
 
 .rp-line-title {
   font-weight: 500;
+}
+
+.rp-line-note {
+  margin-top: 2px;
+  font-size: 13px;
+  color: #5b6472;
 }
 
 .rp-line-price {
