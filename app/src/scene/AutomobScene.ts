@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -8,12 +9,15 @@ import {
   type BodyType, type RegionId, type OpenablePart,
 } from "./carWireframe";
 import {
-  getRegionDefs, createGlowTexture, MODE_COLOR, MODE_GLOW,
+  getRegionDefs, isRearEngine, createGlowTexture, MODE_COLOR, MODE_GLOW,
   type RegionDef, type RegionMode,
 } from "./regions";
 import { buildXRayShell, isCoreArchetype, type XRayShellResult } from "./xrayShell";
 import { buildMechanicalChassis, type MechanicalChassisResult, type MechanicalMatEntry } from "./mechanicalChassis";
 import { buildLicensePlatePair, type LicensePlatePair } from "./licensePlate";
+import { createContactShadow, loadGarage, type BackdropId, type LoadedGarage } from "./backdrops";
+import { FrameMeter } from "../domain/frameMeter";
+import type { Prefs } from "../state/prefs";
 import { SmartPins } from "./smartPins";
 import { PALETTE } from "./palette";
 
@@ -62,7 +66,26 @@ interface PartRuntime {
   open: boolean;
 }
 
+/** Ayarlar ekranından gelen sahne tercihleri. */
+export interface SceneSettings {
+  quality: Prefs["quality"];
+  shadows: boolean;
+  autoRotate: boolean;
+  pins: boolean;
+  reduced: boolean;
+}
+
+const QUALITY_DPR: Record<Prefs["quality"], number> = { oto: 2, yuksek: 2, dengeli: 1.5, dusuk: 1 };
+
+/** Bu hızın altı gözle görülür takılmadır. */
+const SLOW_FPS = 22;
+
 export class AutomobScene {
+  /** Sahne art arda iki ölçümde yavaş çizildi; `lowered`: otomatik kalite bir kademe düşürüldü. */
+  onSlow?: (fps: number, pixelRatio: number, lowered: boolean) => void;
+  /** Ekran kartı bağlantısı koptu / geri geldi. */
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
   /** Pin veya 3B bölge tıklandığında tetiklenir. */
   onRegionSelected?: (id: RegionId) => void;
   /** X-Ray odak değiştiğinde tetiklenir. */
@@ -97,7 +120,19 @@ export class AutomobScene {
   private target = new THREE.Vector3(0, 0.72, 0);
   private carTarget = new THREE.Vector3(0, 0.72, 0);
   private bayTarget = new THREE.Vector3(1.6, 0.85, 0);
-  private reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  private reduced: boolean;
+  private settings: SceneSettings;
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly meter = new FrameMeter();
+  private slowWindows = 0;
+  private lastFps: number | null = null;
+  /** Otomatik kalitede, yavaş cihazda düşürülmüş sınırlar */
+  private autoDpr = QUALITY_DPR.oto;
+  private autoShadows = true;
+  private backdropId: BackdropId = "studio";
+  private warmUps = 0;
+  /** İlk kare çizilmeye hazır olunca tamamlanır. */
+  readonly ready: Promise<void>;
   private lastInteract = 0;
   private tween: {
     t0: number; dur: number;
@@ -119,6 +154,13 @@ export class AutomobScene {
   private currentWheelR = 0.34;
   private isRearEngine = false;
   private lastFrameTime = 0;
+  private running = false;
+
+  private studioEnv: THREE.Texture;
+  private studioLook: (on: boolean) => void;
+  private garage: LoadedGarage | null = null;
+  private backdropRequest = 0;
+  private contactShadow = createContactShadow();
   private lastPanelStates: Record<string, { state: string }> = {};
   private vehicleColorHex = "#26466d";
   private plateText = "34 ABC 123";
@@ -131,9 +173,11 @@ export class AutomobScene {
     glCanvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement,
     body: BodyType,
-    opts?: { canEdit?: boolean },
+    opts: { canEdit: boolean; driveIn: boolean; settings: SceneSettings },
   ) {
-    this.canEdit = opts?.canEdit ?? true;
+    this.canEdit = opts.canEdit;
+    this.settings = opts.settings;
+    this.reduced = opts.settings.reduced;
     this.renderer = new THREE.WebGLRenderer({
       canvas: glCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true,
     });
@@ -167,10 +211,14 @@ export class AutomobScene {
       glCanvas.classList.remove("dragging");
     });
 
-    const ambLight = new THREE.AmbientLight(0xdbeafe, 0.55);
+    // Yansıyacak bir ortam olmadan metal yüzeyler neredeyse siyah kalıyor
+    this.studioEnv = this.createStudioEnv();
+
+    const ambLight = new THREE.AmbientLight(0xdbeafe, 0.3);
     const dirLight1 = new THREE.DirectionalLight(0xfff8e7, 1.85);
     dirLight1.position.set(6, 11, 8);
-    dirLight1.castShadow = true;
+    dirLight1.castShadow = this.settings.shadows;
+    this.keyLight = dirLight1;
     dirLight1.shadow.mapSize.width = 1024;
     dirLight1.shadow.mapSize.height = 1024;
 
@@ -178,7 +226,7 @@ export class AutomobScene {
     dirLight2.position.set(-8, 6, -7);
     const fillLight = new THREE.DirectionalLight(0xfef3c7, 0.65);
     fillLight.position.set(3, 2, -9);
-    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x0f172a, 0.72);
+    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x0f172a, 0.45);
     this.scene.add(ambLight, dirLight1, dirLight2, fillLight, hemiLight);
 
     const grid = new THREE.GridHelper(8, 10, PALETTE.gridCenter, PALETTE.grid);
@@ -196,13 +244,32 @@ export class AutomobScene {
     shadowMesh.receiveShadow = true;
     this.scene.add(shadowMesh);
 
+    this.contactShadow.visible = false;
+    this.scene.add(this.contactShadow);
+
+    // Stüdyoda ışığı sahne lambaları, tamirhanede fotoğrafın kendi ışığı verir
+    this.studioLook = (on) => {
+      grid.visible = on;
+      ambLight.intensity = on ? 0.3 : 0.1;
+      dirLight1.intensity = on ? 1.85 : 1.1;
+      dirLight1.position.set(on ? 6 : 1.5, 11, on ? 8 : 2.5);
+      dirLight2.intensity = on ? 1.15 : 0.1;
+      fillLight.intensity = on ? 0.65 : 0.15;
+      hemiLight.intensity = on ? 0.45 : 0.2;
+      this.contactShadow.visible = !on;
+    };
+    this.applyBackdrop();
+
     this.pins = new SmartPins(container, overlayCanvas);
     this.pins.onPinHover = (id) => this.setHoveredRegion(id);
     this.pins.onPinClick = (id) => this.selectRegion(id);
-    this.buildCar(body, true);
+    this.buildCar(body, opts.driveIn);
 
     glCanvas.addEventListener("pointerdown", (e) => {
-      this.downAt = { x: e.clientX, y: e.clientY };
+      this.downAt = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    });
+    glCanvas.addEventListener("pointercancel", () => {
+      this.downAt = null;
     });
     glCanvas.addEventListener("pointermove", (e) => this.onPointerMove(e, glCanvas));
     glCanvas.addEventListener("pointerleave", () => {
@@ -212,15 +279,151 @@ export class AutomobScene {
       glCanvas.style.cursor = "";
     });
     glCanvas.addEventListener("pointerup", (e) => {
-      if (!this.downAt) return;
+      if (!this.downAt || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y);
       this.downAt = null;
       if (moved < 6) this.pick(e);
     });
 
+    glCanvas.addEventListener("webglcontextlost", () => this.onContextLost?.());
+    glCanvas.addEventListener("webglcontextrestored", () => {
+      // Geometri ve fotoğrafları three.js kendisi yeniden yükler; yansıma haritaları yalnızca ekran kartındaydı
+      this.studioEnv = this.createStudioEnv();
+      this.applyBackdrop();
+      if (this.backdropId !== "studio") this.setBackdrop(this.backdropId).catch((e) => console.warn("Ortam yenilenemedi:", e));
+      this.onContextRestored?.();
+    });
+
     new ResizeObserver(() => this.resize()).observe(container);
+    this.ready = this.warmUp();
     this.resize();
-    this.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+  /**
+   * Gölgelendiricileri arka planda derler. İlk çizimde derlenirlerse arayüz birkaç kez bir
+   * saniyeyi aşan sürelerle donuyordu. Bu sırada yalnızca sahne bekler, düğmeler çalışır.
+   */
+  private async warmUp(): Promise<void> {
+    this.warmUps++;
+    const started = performance.now();
+    try {
+      await Promise.race([
+        this.renderer.compileAsync(this.scene, this.camera),
+        new Promise((r) => window.setTimeout(r, 6000)),
+      ]);
+    } catch (e) {
+      console.warn("Sahne önden hazırlanamadı:", e); // ilk çizim kendisi derler
+    } finally {
+      this.warmUps--;
+      this.lastFrameTime = 0;
+      const waited = performance.now() - started;
+      this.driveInAnim.startTime += waited;
+      if (this.tween) this.tween.t0 += waited;
+    }
+  }
+
+  private createStudioEnv(): THREE.Texture {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const texture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    return texture;
+  }
+
+  public applySettings(s: SceneSettings): void {
+    if (s.quality !== this.settings.quality) {
+      this.autoDpr = QUALITY_DPR.oto;
+      this.autoShadows = true;
+    }
+    this.settings = s;
+    this.reduced = s.reduced;
+    this.applyQuality();
+  }
+
+  private pixelRatio(): number {
+    const limit = this.settings.quality === "oto" ? this.autoDpr : QUALITY_DPR[this.settings.quality];
+    return Math.min(window.devicePixelRatio || 1, limit);
+  }
+
+  private applyQuality(): void {
+    this.keyLight.castShadow = this.settings.shadows && (this.settings.quality !== "oto" || this.autoShadows);
+    this.meter.reset();
+    this.slowWindows = 0;
+    this.resize();
+  }
+
+  /** Ayarlar → Sorun kayıtları'ndaki sistem bilgisi. */
+  public stats(): { fps: number | null; pixelRatio: number; gpu: string } {
+    const gl = this.renderer.getContext();
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return {
+      fps: this.lastFps,
+      pixelRatio: this.pixelRatio(),
+      gpu: String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "bilinmiyor"),
+    };
+  }
+
+  private watchSpeed(t: number): void {
+    const fps = this.meter.tick(t);
+    if (fps === null) return;
+    this.lastFps = fps;
+    this.slowWindows = fps < SLOW_FPS ? this.slowWindows + 1 : 0;
+    if (this.slowWindows < 2) return;
+    const dpr = this.pixelRatio();
+    let lowered = false;
+    if (this.settings.quality === "oto") {
+      if (dpr > 1) {
+        this.autoDpr = Math.max(1, dpr - 0.5);
+        lowered = true;
+      } else if (this.keyLight.castShadow) {
+        this.autoShadows = false;
+        lowered = true;
+      }
+    }
+    if (lowered) this.applyQuality();
+    this.slowWindows = 0;
+    this.onSlow?.(fps, dpr, lowered);
+  }
+
+  /** Sahne gizliyken (Müşteriler sekmesi) çizim döngüsü durur, görünür olunca sürer. */
+  private setRunning(on: boolean): void {
+    if (this.running === on) return;
+    this.running = on;
+    this.lastFrameTime = 0;
+    this.renderer.setAnimationLoop(on ? (t) => this.frame(t) : null);
+  }
+
+  // ---------- Arka plan (stüdyo / gerçek tamirhane) ----------
+
+  /** Ortamı değiştirir. false: bu arada başka ortam seçildi. Dosya yüklenemezse hata fırlatır, eskisi kalır. */
+  public async setBackdrop(id: BackdropId): Promise<boolean> {
+    const request = ++this.backdropRequest;
+    const next = id === "studio" ? null : await loadGarage(id, this.renderer);
+    if (request !== this.backdropRequest) {
+      next?.dispose();
+      return false;
+    }
+    const prev = this.garage;
+    this.garage = next;
+    this.backdropId = id;
+    if (next) this.scene.add(next.mesh);
+    this.applyBackdrop();
+    const warm = this.warmUp();
+    if (prev) {
+      this.scene.remove(prev.mesh);
+      prev.dispose();
+    }
+    await warm;
+    return true;
+  }
+
+  /** `forceStudio`: rapor görseli her zaman sade stüdyoda çekilir. */
+  private applyBackdrop(forceStudio = false): void {
+    const garage = forceStudio ? null : this.garage;
+    if (this.garage) this.garage.mesh.visible = garage !== null;
+    this.scene.environment = garage?.environment ?? this.studioEnv;
+    this.scene.environmentIntensity = garage?.def.lightIntensity ?? 0.7;
+    this.scene.environmentRotation.set(0, garage?.def.rotation ?? 0, 0);
+    this.studioLook(garage === null);
   }
 
   // ---------- Mod Ayrımı, Hover ve Yerinde X-Ray Odaklanma ----------
@@ -257,7 +460,7 @@ export class AutomobScene {
       if (def) {
         if (id === "motor" || id === "elektrik" || id === "klima") {
           const engineCover: OpenablePart = this.isRearEngine ? "trunk" : "hood";
-          if (!this.isPartOpen(engineCover)) {
+          if (this.hasPart(engineCover) && !this.isPartOpen(engineCover)) {
             this.setPartOpen(engineCover, true);
             this.autoOpenedCover = engineCover;
             this.onPartToggled?.(engineCover, true);
@@ -394,12 +597,13 @@ export class AutomobScene {
 
   setBodyType(body: BodyType): void {
     const savedModes = new Map(this.modes);
-    const savedOpen = new Map<OpenablePart, boolean>();
-    for (const [id, rt] of this.partsRt) savedOpen.set(id, rt.open);
     this.hoveredRegion = null;
     this.hoveredPanelId = null;
     this.pins.setBodyHoverLabel(null);
+    // Önce odak kapanır: odağın kendiliğinden açtığı kaput yeni kasada açık kalmasın
     this.focusRegion(null, { resetCamera: false });
+    const savedOpen = new Map<OpenablePart, boolean>();
+    for (const [id, rt] of this.partsRt) savedOpen.set(id, rt.open);
     this.disposeCar();
     this.buildCar(body, false);
     for (const [id, m] of savedModes) this.setRegionMode(id, m);
@@ -461,7 +665,7 @@ export class AutomobScene {
       this.setPartOpen(engineCover, true);
     }
     if (name === "motorBay" && this.isRearEngine) {
-      this.startTween({ ...v, azimuth: Math.PI - v.azimuth });
+      this.startTween({ ...v, azimuth: -v.azimuth });
       return;
     }
     this.startTween(v);
@@ -503,7 +707,10 @@ export class AutomobScene {
         sm.mat.uniforms.uOpacity.value = sm.baseOpacity;
       }
     }
-    for (const s of this.solidMats) s.mat.opacity = s.baseOpacity;
+    for (const s of this.solidMats) {
+      s.mat.opacity = s.baseOpacity;
+      this.applySolidEmissive(s, s.region ? modes.get(s.region) ?? "off" : "off", false, 0.85);
+    }
 
     this.target.copy(this.carTarget);
     const reportRadius = this.camera.aspect < 1.1 ? 10.6 : this.camera.aspect < 1.45 ? 9.1 : 8.2;
@@ -511,12 +718,14 @@ export class AutomobScene {
     for (const id of ALL_REGION_IDS) {
       this.applyRegionVisual(id, modes.get(id) ?? "off");
     }
+    this.applyBackdrop(true);
     this.renderer.setClearColor(PALETTE.stageBg, 1);
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL("image/png");
 
     // geri al
     this.renderer.setClearColor(0x000000, 0);
+    this.applyBackdrop();
     this.focusedRegion = prevFocused;
     this.hoveredRegion = prevHovered;
     for (const id of ALL_REGION_IDS) {
@@ -619,7 +828,12 @@ export class AutomobScene {
     const cfg = BODY_CONFIGS[body];
     this.defs = getRegionDefs(cfg);
     this.currentWheelR = cfg.wheelR;
-    this.isRearEngine = cfg.engine.x0 < 0;
+    const xs = cfg.profile.map((p) => p[0]);
+    const x0 = Math.min(...xs);
+    const x1 = Math.max(...xs);
+    this.contactShadow.scale.set(x1 - x0 + 0.7, cfg.bodyHalfW * 2 + 0.7, 1);
+    this.contactShadow.userData.centerX = (x0 + x1) / 2;
+    this.isRearEngine = isRearEngine(cfg);
     const group = new THREE.Group();
 
     this.compGroups.clear();
@@ -1037,7 +1251,7 @@ export class AutomobScene {
         cushion.position.set(0.18, 0, 0);
         const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.54, 0.42), seatMat);
         backrest.position.set(-0.06, 0.27, 0);
-        backrest.rotation.z = -0.12;
+        backrest.rotation.z = 0.12; // sırtlık arkaya (-X) yatar
         const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.2), seatMat);
         headrest.position.set(-0.1, 0.6, 0);
         sGroup.add(cushion, backrest, headrest);
@@ -1133,7 +1347,7 @@ export class AutomobScene {
       id: string, geo: THREE.BufferGeometry, parent: THREE.Group, pos?: [number, number, number], rotZ = 0,
     ) => {
       const mat = new THREE.MeshStandardMaterial({
-        color: 0x475569, metalness: 0.35, roughness: 0.3, transparent: true, opacity: 0.65,
+        color: 0x475569, metalness: 0.1, roughness: 0.78, transparent: true, opacity: 0.65,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.visible = this.sceneMode === "body";
@@ -1251,6 +1465,7 @@ export class AutomobScene {
     this.carMaterials = [];
     this.scene.remove(this.carGroup);
     this.carGroup = null;
+    this.autoOpenedCover = null;
     this.skidMesh = null;
     this.regions.clear();
     this.partsRt.clear();
@@ -1341,8 +1556,11 @@ export class AutomobScene {
   private resize(): void {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
-    if (w === 0 || h === 0) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (w === 0 || h === 0) {
+      this.setRunning(false);
+      return;
+    }
+    const dpr = this.pixelRatio();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -1350,9 +1568,31 @@ export class AutomobScene {
     for (const m of this.carMaterials) m.resolution.set(w, h);
     this.pins.resize(w, h, dpr);
     this.syncOverlayLayout();
+    // Boyut değişimi tuvali temizler; sonraki kareye kadar boş görünmesin
+    if (this.warmUps === 0) this.renderer.render(this.scene, this.camera);
+    this.setRunning(true);
+  }
+
+  /** Mekanik parçanın bölge durumuna göre ışıması. */
+  private applySolidEmissive(s: MechanicalMatEntry, mode: RegionMode, highlighted: boolean, pulse: number): void {
+    if (highlighted) {
+      s.mat.emissive.setHex(0x6b4f00);
+      s.mat.emissiveIntensity = 0.72;
+    } else if (mode === "done") {
+      s.mat.emissive.setHex(0x6a4300);
+      s.mat.emissiveIntensity = 0.52;
+    } else if (mode === "suggest") {
+      s.mat.emissive.setHex(0x804f0a);
+      s.mat.emissiveIntensity = 0.45 * pulse;
+    } else {
+      s.mat.emissive.copy(s.baseEmissive);
+      s.mat.emissiveIntensity = 0;
+    }
   }
 
   private frame(t: number): void {
+    if (this.warmUps > 0) return;
+    this.watchSpeed(t);
     const dt = this.lastFrameTime > 0 ? Math.min((t - this.lastFrameTime) / 1000, 0.05) : 1 / 60;
     this.lastFrameTime = t;
 
@@ -1397,6 +1637,8 @@ export class AutomobScene {
       }
     }
 
+    this.contactShadow.position.x = (this.contactShadow.userData.centerX as number) + (this.carGroup?.position.x ?? 0);
+
     // 2. Yerinde X-Ray odaklanma ve Kaporta mod geçişi (parçalar yerinden kopmaz)
     const xSmooth = this.reduced ? 1 : 1 - Math.exp(-8 * dt);
     const hasFocus = this.focusedRegion !== null;
@@ -1422,19 +1664,7 @@ export class AutomobScene {
       const targetOp = s.baseOpacity * mult;
       s.mat.opacity += (targetOp - s.mat.opacity) * xSmooth;
 
-      if (isFocusedOrHover && !isBodyMode) {
-        s.mat.emissive.setHex(0x6b4f00);
-        s.mat.emissiveIntensity = 0.72;
-      } else if (mode === "done" && !isBodyMode) {
-        s.mat.emissive.setHex(0x6a4300);
-        s.mat.emissiveIntensity = 0.52;
-      } else if (mode === "suggest" && !isBodyMode) {
-        s.mat.emissive.setHex(0x804f0a);
-        s.mat.emissiveIntensity = 0.45 * pulse;
-      } else {
-        s.mat.emissive.copy(s.baseEmissive);
-        s.mat.emissiveIntensity = 0;
-      }
+      this.applySolidEmissive(s, isBodyMode ? "off" : mode, isFocusedOrHover && !isBodyMode, pulse);
     }
     for (const [rId, rt] of this.regions) {
       if (!rt.normalMat) continue;
@@ -1456,6 +1686,7 @@ export class AutomobScene {
     }
 
     this.controls.autoRotate =
+      this.settings.autoRotate &&
       !this.reduced &&
       !this.tween &&
       !this.focusedRegion &&
@@ -1473,7 +1704,7 @@ export class AutomobScene {
 
     this.renderer.render(this.scene, this.camera);
     this.pins.update(this.camera, this.defs, this.modes, {
-      visible: this.sceneMode === "mechanical",
+      visible: this.settings.pins && this.sceneMode === "mechanical",
       focused: this.focusedRegion,
       hovered: this.hoveredRegion,
     });
